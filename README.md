@@ -1,0 +1,118 @@
+# ledger-system
+
+This learning project contains a PostgreSQL ledger and a Fastify API for opening accounts, reading balances, and transferring money. The API accepts password sessions and listens on 127.0.0.1. Explicit demo mode also supports Alice’s original demo token. Administrators can fund accounts and change their status.
+
+## Sprint 2 · Funding and suspension
+
+Run `npm run demo:db:start` followed by `npm run demo:funding`. The script starts a temporary HTTP server and uses password sessions. Each run creates fresh users and accounts, adds $100 of simulated cash, and retains the financial records in the local demo database. The original demo accounts have separate balances.
+
+| Administrator request | Input | Response |
+|---|---|---|
+| POST /deposits | Bearer session, Idempotency-Key, and JSON with destinationAccountId, amountCents as a positive string and currency USD | 201 with the operation ID, 409 for a conflicting key, 422 for a missing or suspended destination |
+| PATCH /accounts/{id}/status | Bearer session and JSON with status active or suspended and a nonblank reason | 200 with ID and status, 404 for an unknown ID |
+
+Both routes return 400 for invalid input, 401 for missing authentication and 403 for a customer attempting the command. The audit log records the administrator, timestamp, prior and new status, and reason for each successful status request.
+
+Repeat a timed-out payment or deposit with the same key and details. A recorded rejection also replays. After reactivation, a newly authorized payment requires its own key. Status changes have no payment key. After a timeout, read the current status before deciding whether to submit another change. Repeating a status command can add another audit event.
+
+Suspension blocks deposits, transfers in both directions and reversals. Reads remain available. Both status changes and payments lock the same account row. If suspension commits first the payment sees a suspended account. If a valid payment locks first, suspension waits for it to finish.
+
+## Sprint 1 · Sign in and test permissions
+
+From the project folder, run these in one terminal with the prepared demo environment.
+
+```sh
+npm run demo:db:start
+npm run demo:auth
+```
+
+The walkthrough upgrades an existing demo database if needed and starts its own temporary HTTP server. Each run seeds three fresh users with random passwords, opens one empty account, and revokes the sessions on exit. The users, account and audit trail persist in the demo database. Existing demo balances are unaffected.
+
+| Request | Contract |
+|---|---|
+| POST /sessions | Send username and password in JSON. A successful response contains token and expiresAt. Invalid credentials return 401. |
+| GET /accounts | Send Authorization with Bearer and the session token. Customers see their accounts. Administrators see all accounts. |
+| POST /accounts | Send an empty JSON object as a customer. The server derives ownership from the session. |
+| GET /accounts/{id} | Returns the balance in cents. Private and missing accounts both return 404. |
+| DELETE /sessions/current | Revokes the supplied session and returns 204. Reusing it returns 401. |
+
+For an older demo installation, run the walkthrough once before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Credential provisioning is restricted to trusted setup code.
+
+## Walk through an account
+
+Start the server as shown below. From a second terminal in this folder, run `npm run demo:accounts`. The script prints each HTTP request, status, and response without printing the token.
+
+| Step | What to look for |
+|---|---|
+| Read Alice’s funded account | `GET /accounts/{id}` returns 200 and a balance in cents |
+| Open a second account | `POST /accounts` with `{}` returns 201 and a new ID. The token determines the owner. |
+| Read the new account | Its balance is `"0"`. |
+| Transfer $1 and retry | Both responses have the same transfer ID. |
+| Check the balance again | It is `"100"`, or exactly $1. |
+| Read Bob’s account as Alice | The API returns 404, the same response it gives for an unknown account. |
+
+Each run opens a new account and moves $1 from Alice’s funded demo account. Administrators can read any account. Opening an account creates an account record and a zero-balance ledger account without posting a journal. Only transfers in this walkthrough use an idempotency key.
+
+## Try the transfer
+
+Node.js 24 and PostgreSQL 17 command-line tools are required. The demo creates a separate local PostgreSQL cluster under this folder. It uses trust authentication and is for local experiments only.
+
+The demo has already been prepared on this computer. Alice starts with $100 and Bob with $0. Open Terminal and run:
+
+```sh
+cd ~/Desktop/ledger-system
+npm run demo:db:start
+npm start
+```
+
+Leave that terminal open. In a second terminal run:
+
+```sh
+cd ~/Desktop/ledger-system
+npm run demo:balances
+npm run demo:transfer
+npm run demo:transfer
+npm run demo:balances
+```
+
+The transfer sends $30. The second call repeats the same idempotency key and returns the same operation ID. Alice has $70 and Bob has $30. Try a different key and amount in cents:
+
+```sh
+npm run demo:transfer -- another-transfer 1000
+npm run demo:transfer -- another-transfer 2000
+npm run demo:transfer -- too-large 999999
+npm run demo:balances
+```
+
+The second command returns 409 because the key was used with a different amount. The third returns 422 if Alice has insufficient funds. A new intended payment needs a new key.
+
+Stop the API with Control-C in its terminal. Stop the demo database with `npm run demo:db:stop`. Restart it with `npm run demo:db:start`; the existing sample accounts and balances remain.
+
+For a new installation, install packages with `npm ci`, start the demo database, and create a fresh demo only if there is no existing .env file:
+
+```sh
+DEMO_ADMIN_URL="postgresql://$(id -un)@127.0.0.1:55440/postgres" npm run demo:setup
+```
+
+Setup creates a new database, runtime login, and local .env file. It refuses to overwrite an existing .env. The demo balance script uses the local administrator connection solely to inspect the test data.
+
+## Request flow
+
+1. The client sends `POST /transfers` with a demo bearer token, source and destination UUIDs, a positive amount as a string of cents, USD, and an `Idempotency-Key` header.
+2. Fastify authenticates the local token and validates the request. The API begins a PostgreSQL transaction at READ COMMITTED.
+3. PostgreSQL claims the key, locks both accounts in a consistent order, and checks ownership, status and available funds.
+4. For an accepted transfer, PostgreSQL records a debit and credit and updates the balances. It verifies that the entries match the operation before committing. A rejected operation records its result without financial entries.
+5. After commit the API returns the operation ID. Reusing a key with identical details returns the original result. Changing details with the same key returns 409. If a database error leaves the outcome uncertain, retry the same request with the same key.
+
+HTTP responses use 201 for posted, 403 for forbidden, 422 for a business rejection, 409 for a changed request under the same key, and 400 for invalid input. HTTP 503 indicates a database problem. Retry the same request and key if the result is uncertain.
+
+## Automated tests
+
+The tests create and drop their own database. With the demo PostgreSQL running:
+
+```sh
+TEST_DATABASE_URL="postgresql://$(id -un)@127.0.0.1:55440/postgres" npm test
+npm run typecheck
+```
+
+See [the system design](system-design.md), [the API](src/app.ts), [the database commands](db/003_commands.sql), and [the tests](tests/database.test.ts).

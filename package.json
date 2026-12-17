@@ -1,0 +1,31 @@
+{
+  "name": "financial-ledger-learning",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "start": "node --env-file=.env --import tsx src/server.ts",
+    "demo:db:start": "sh scripts/demo-db-start.sh",
+    "demo:db:stop": "pg_ctl -D .local-postgres/data stop -m fast",
+    "demo:setup": "tsx scripts/demo-setup.ts",
+    "demo:balances": "node --env-file=.env --import tsx scripts/demo-balances.ts",
+    "demo:transfer": "node --env-file=.env --import tsx scripts/demo-transfer.ts",
+    "demo:accounts": "node --env-file=.env --import tsx scripts/demo-accounts.ts",
+    "demo:auth": "node --env-file=.env --import tsx scripts/demo-auth.ts",
+    "demo:funding": "node --env-file=.env --import tsx scripts/demo-auth.ts funding"
+  },
+  "devDependencies": {
+    "@rolldown/binding-darwin-arm64": "^1.5.1",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1"
+  }
+}

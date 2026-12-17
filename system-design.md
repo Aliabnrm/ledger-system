@@ -1,0 +1,103 @@
+# Financial ledger • MVP system design
+
+Design for review | API simulation | PostgreSQL
+
+**Core guarantee.** One authorized transfer moves the requested amount between the intended accounts exactly once when it posts. A rejection moves nothing. A retry with the same key returns the recorded outcome.
+
+## 1. Scope and authority
+
+The agreed rules allow customers to open accounts, read their own history and balances, and send from accounts they own. Administrators can inspect all accounts, simulate deposits and change account status. Suspension blocks transfers in both directions. History stays visible. Nobody can edit posted entries.
+
+Proposed defaults for review
+
+- Accounts open active with zero balance. USD only. Use integer cents and prohibit negative customer balances.
+- Suspension also blocks deposits and reversals. Reactivation restores access to these operations.
+- Administrators can request a full reversal of an internal transfer with a recorded reason. Both accounts must be active and the original recipient must still have sufficient funds. Reject otherwise. Allow one successful reversal per transfer. Exclude partial refunds and deposit corrections from v1.
+
+## 2. Architecture decisions
+
+| Record | Proposed decision | Reason and cost |
+|---|---|---|
+| ADR-01 | One Node.js and TypeScript application with Fastify and PostgreSQL | One database transaction covers each operation. Independent services would need more coordination. |
+| ADR-02 | One controlled PostgreSQL posting function for all money movement | Database permissions protect every write path. Changes to posting rules require SQL migrations and integration tests. |
+| ADR-03 | Immutable ledger plus stored balances | Fast balance checks require reconciliation to detect drift. |
+| ADR-04 | Synchronous posting at READ COMMITTED with ordered row locks | Requests sharing an account queue behind each other. Measure lock waits, especially on the shared cash account. |
+| ADR-05 | Persist final business outcomes under a unique request key | Safe retries require storage. Keep keys for the lifetime of this simulation. |
+
+The API authenticates the actor and validates inputs. Accounts owns access and status changes. Payments coordinates deposits, transfers, reversals and retries. Ledger owns posting and reconciliation. History reads committed records. All steps of a write use one PostgreSQL connection and transaction. Defer queues, Redis and a frontend.
+
+## 3. Data model
+
+| Table | Essential fields and constraints |
+|---|---|
+| users | id, unique authenticated identity, role |
+| accounts | id, owner_id, status, unique ledger_account_id. Owner and ledger mapping are fixed. |
+| ledger_accounts | id, kind, currency, balance_cents. One liability per customer account and one simulated cash asset. |
+| operations | id, actor_id, key, type, source, destination, amount_cents, currency, original_id, reason, outcome, rejection_code, created_at. Unique actor_id plus key. |
+| journals | id, unique operation_id, currency, posted_at |
+| entries | journal_id, ledger_account_id, side, amount_cents. Positive amounts. Unique journal_id plus side for this two-entry MVP. |
+| audit_events | id, actor_id, operation or account reference, action, previous state, new state, reason, time. Append only. |
+
+Use foreign keys, positive BIGINT amounts, nonnegative customer balances and distinct transfer endpoints. Exchange cents as decimal strings over JSON and use TypeScript bigint. Reject amounts outside the supported range. Use a partial unique index on original_id for posted reversals. Store request fields independently of resolved ledger IDs so invalid account references can be rejected and replayed safely.
+
+**Accounting rules**
+
+| Operation | Debit | Credit |
+|---|---|---|
+| Simulated deposit | Platform cash asset | Customer liability |
+| Transfer | Sender liability | Recipient liability |
+| Reversal | Original recipient liability | Original sender liability |
+
+Customer balance equals credits minus debits. Cash balance equals debits minus credits. In this closed simulation, cash equals total customer balances.
+
+Restrict the application role to approved functions for financial writes. Derive balance changes from the same entry amounts. Deferred constraint triggers on operations, journals and entries must check the final state at commit. A posted operation has exactly one journal with exactly two matching sides. Verify currency, amount, direction and intended accounts against the operation. A rejected operation has zero journals. Prevent changes to finalized operations and additions or edits to finalized journals. Keep the original transfer posted after reversal.
+
+## 4. API contract
+
+Use authenticated identity for actor and role. Require Idempotency-Key on every money request. Scope keys to the actor across all money endpoints. Compare the normalized type, accounts, amount, currency, original reference and reason on replay.
+
+| Endpoint | Purpose |
+|---|---|
+| POST /accounts | Open an account for the caller |
+| PATCH /accounts/{id}/status | Admin sets active or suspended and provides a reason |
+| GET /accounts/{id} | Read status and balance |
+| POST /deposits | Admin supplies destination, amount and currency |
+| POST /transfers | Customer supplies source, destination, amount and currency |
+| POST /transfers/{id}/reversals | Admin supplies a reason. Derive accounts and amount from the original. |
+| GET /accounts/{id}/operations | Cursor pagination with date, outcome, type and amount filters |
+| GET /operations/{id} | Read outcome and related entries subject to access rules |
+
+Return 201 with operation ID and posted outcome on success. Use 422 for business rejections, 409 for conflicting key reuse, 400 for malformed input, 401 for missing authentication and 403 for denied access. Replay the original terminal status and result. Expose rejected requests only to their authorized initiator and administrators. Customers see only their own accounting details. Audit denied access without disclosing third-party balances.
+
+## 5. Transfer walkthrough
+
+Alice sends Bob 3,000 cents from a balance of 10,000. Bob starts at zero.
+
+1. Authenticate Alice and validate request shape. Begin a database transaction. Claim the actor and key using a unique insert with ON CONFLICT DO NOTHING. On conflict, read the existing result in a fresh statement. Replay matching input or return 409.
+2. Lock both customer account rows in ascending ID order with SELECT FOR UPDATE. Lock linked ledger accounts in ascending ID order next. Every money path follows this order. Suspension updates the same customer row.
+3. Check ownership, distinct accounts, active status, currency and available balance under the locks. On a business rejection, save the rejection and audit event, then commit without a journal.
+4. Debit Alice 3,000 and credit Bob 3,000. Apply both balance changes, record posted outcome and audit event. Commit before responding. Alice now has 7,000 and Bob has 3,000.
+5. On database failure, roll back if possible. Retry known transient aborts with the same key and bounded backoff. If commit is uncertain, retry with the same key to resolve the result. Never report a definite rejection based on a timeout.
+
+The operation starts uncommitted and ends posted or rejected. No intermediate state may commit. A rejected request stays rejected under its key even after new funding. A new intent needs a new key.
+
+## 6. Verification and milestones
+
+| Build order | Acceptance test using real PostgreSQL |
+|---|---|
+| 1. Accounts and deposits | A $100 deposit creates one balanced journal. Cash and customer balance each rise by $100. A customer cannot initiate it. |
+| 2. Transfers | A $30 transfer produces $70 and $30. Cash remains $100. Sending from another owner's account creates no entries. |
+| 3. Contention | Run two distinct $80 transfers concurrently from $100. Exactly one posts and $20 remains. Race suspension against a transfer and check that the first lock holder determines the order. |
+| 4. Failures and retries | Abort after the debit and verify zero partial effects. Drop the response after commit and retry. Concurrent identical requests must also produce one operation and one journal. Changed amount under the same key returns 409. |
+| 5. Integrity | Attempt a missing journal, unequal sides, a balanced credit to the wrong recipient and an edit to a posted entry. Each must fail. |
+| 6. Reversal and reconciliation | Race two full reversals with sufficient funds for both. Exactly one posts. Insufficient funds leave the original untouched. Detect a deliberately corrupted test balance. |
+
+Use Vitest with separate database connections and explicit synchronization for races. Use fast-check to generate operation sequences and verify balances against an independent reference model. Reconcile all balances in one consistent snapshot after test runs and daily in the simulation. Report discrepancies for investigation without automatically changing records.
+
+Track posting latency, lock wait time, retries, rejection reasons and mismatch counts. Establish throughput and latency targets after choosing a workload and test environment. No performance claims have been measured.
+
+## ADR-06 · Password sessions and account access
+
+Implemented in Sprint 1. The simulation uses one-hour opaque sessions. The server checks PostgreSQL on every authenticated request so logout takes effect on the next request, at the cost of a database lookup. An already authorized request may finish. The API stores only a SHA-256 digest of each random 32-byte token. Passwords use scrypt with a random 16-byte salt, N 32768, r 8 and p 3. Setup assigns roles. Clients cannot choose their owner ID or privileges.
+
+A customer may open accounts, list and read their own accounts, and spend from an owned active account. Administrators can inspect every account. Account creation is customer-only. Denied transfer attempts create no journal. Audit events record successful sign-in and logout. The original static demo identity is available only with explicit demo configuration and has no session expiry. Run the session walkthrough with static identities disabled.

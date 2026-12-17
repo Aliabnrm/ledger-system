@@ -1,0 +1,117 @@
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { passwordHash } from '../src/auth.js';
+import { buildApp } from '../src/app.js';
+
+if (process.env.DEMO_MODE !== 'true' || !process.env.DEMO_ADMIN_DATABASE_URL || !process.env.DATABASE_URL) {
+  throw new Error('Run this walkthrough in the local demo.');
+}
+const owner = new pg.Client({ connectionString: process.env.DEMO_ADMIN_DATABASE_URL });
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const app = buildApp(pool, [], false);
+const passwords = new Map<string, string>();
+const run = randomBytes(6).toString('hex');
+await owner.connect();
+try {
+  const installed = await owner.query("SELECT to_regclass('ledger.sessions') AS sessions");
+  if (!installed.rows[0].sessions) {
+    await owner.query(await readFile(new URL('../db/006_sessions.sql', import.meta.url), 'utf8'));
+  }
+  await owner.query('BEGIN');
+  for (const name of ['alice', 'bob', 'admin']) {
+    const role = name === 'admin' ? 'admin' : 'customer';
+    const username = name + '_' + run;
+    const password = randomBytes(24).toString('hex');
+    passwords.set(name, password);
+    const salt = randomBytes(16);
+    const hash = await passwordHash(password, salt);
+    const { rows: [user] } = await owner.query(
+      'INSERT INTO ledger.users(identity_subject,role) VALUES ($1,$2) RETURNING id', [username, role]);
+    await owner.query('INSERT INTO ledger.credentials VALUES ($1,$2,$3,$4)', [user.id, username, salt, hash]);
+  }
+  await owner.query('COMMIT');
+  const base = await app.listen({ host: '127.0.0.1', port: 0 });
+  async function call(method: string, path: string, expected: number, token?: string, payload?: object, key?: string) {
+    const headers: Record<string, string> = {};
+    if (key) headers['idempotency-key'] = key;
+    if (token) headers.authorization = 'Bearer ' + token;
+    if (payload) headers['content-type'] = 'application/json';
+    const response = await fetch(base + path, { method, headers, body: JSON.stringify(payload) });
+    console.log(method, path, '→', response.status);
+    assert.equal(response.status, expected);
+    if (response.status !== 204) return response.json();
+  }
+  async function login(name: string) {
+    const result = await call('POST', '/sessions', 201, undefined,
+      { username: name + '_' + run, password: passwords.get(name) });
+    return result.token as string;
+  }
+  if (process.argv[2] === 'funding') {
+    const alice = await login('alice');
+    const bob = await login('bob');
+    const admin = await login('admin');
+    const source = (await call('POST', '/accounts', 201, alice, {})).id;
+    const destination = (await call('POST', '/accounts', 201, bob, {})).id;
+    const path = '/accounts/' + source;
+    const deposit = { destinationAccountId: source, amountCents: '10000', currency: 'USD' };
+    const transfer = { sourceAccountId: source, destinationAccountId: destination, amountCents: '3000', currency: 'USD' };
+
+    console.log('1. Alice tries to fund herself. Only an administrator can deposit.');
+    await call('POST', '/deposits', 403, alice, deposit, 'customer-attempt');
+    console.log('2. Admin deposits $100 twice with the same key.');
+    const first = await call('POST', '/deposits', 201, admin, deposit, 'fund');
+    const retry = await call('POST', '/deposits', 201, admin, deposit, 'fund');
+    assert.equal(first.id, retry.id);
+    console.log('Both replies refer to one deposit', first.id);
+    assert.equal((await call('GET', path, 200, alice)).balanceCents, '10000');
+
+    console.log('3. Suspend Alice. She can read her $100 balance but cannot send $30.');
+    await call('PATCH', path + '/status', 200, admin, { status: 'suspended', reason: 'Review' });
+    const blocked = await call('POST', '/transfers', 422, alice, transfer, 'first-payment');
+    assert.equal(blocked.rejectionCode, 'account_suspended');
+    const suspended = await call('GET', path, 200, alice);
+    assert.equal(suspended.balanceCents, '10000');
+    assert.equal(suspended.status, 'suspended');
+
+    console.log('4. Reactivate Alice. The old key still returns the recorded rejection.');
+    await call('PATCH', path + '/status', 200, admin, { status: 'active', reason: 'Review complete' });
+    const replay = await call('POST', '/transfers', 422, alice, transfer, 'first-payment');
+    assert.deepEqual(replay, blocked);
+    console.log('5. Alice authorizes a new $30 payment with a fresh key.');
+    await call('POST', '/transfers', 201, alice, transfer, 'new-payment');
+    const sender = await call('GET', path, 200, alice);
+    const receiver = await call('GET', '/accounts/' + destination, 200, bob);
+    assert.equal(sender.balanceCents, '7000');
+    assert.equal(receiver.balanceCents, '3000');
+    console.log('Verified balances: Alice $70, Bob $30. Total $100.');
+  } else {
+    console.log('1. Alice signs in and opens an account.');
+    const alice = await login('alice');
+    const account = await call('POST', '/accounts', 201, alice, {});
+    const path = '/accounts/' + account.id;
+    const list = await call('GET', '/accounts', 200, alice);
+    assert.equal(list.accounts[0].id, account.id);
+    assert.equal(list.accounts[0].balanceCents, '0');
+    console.log('Alice sees her new account at $0.00.');
+    console.log('2. Bob signs in. Predict whether knowing the ID lets him read Alice’s account.');
+    const bob = await login('bob');
+    await call('GET', path, 404, bob);
+    console.log('Bob receives the same response as for an unknown account.');
+    console.log('3. An administrator may inspect the account.');
+    const admin = await login('admin');
+    await call('GET', path, 200, admin);
+    console.log('4. Alice signs out. Try her old token again.');
+    await call('DELETE', '/sessions/current', 204, alice);
+    await call('GET', path, 401, alice);
+    console.log('The session was revoked. The account still exists.');
+  }
+} finally {
+  await owner.query('ROLLBACK');
+  await owner.query("UPDATE ledger.sessions SET revoked_at=now() WHERE revoked_at IS NULL AND user_id IN (SELECT user_id FROM ledger.credentials WHERE username = ANY($1::text[]))",
+    [Array.from(passwords.keys(), name => name + '_' + run)]);
+  await app.close();
+  await pool.end();
+  await owner.end();
+}

@@ -1,0 +1,65 @@
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import type { Pool } from 'pg';
+
+export type DemoUser = { token: string; id: string };
+
+export function passwordHash(password: string, salt: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 },
+      (error, key) => error ? reject(error) : resolve(key));
+  });
+}
+
+function digest(token: string) {
+  return createHash('sha256').update(token).digest();
+}
+
+function bearer(request: FastifyRequest) {
+  return /^Bearer ([^\s]+)$/i.exec(request.headers.authorization ?? '')?.[1];
+}
+
+export function installAuth(app: FastifyInstance, pool: Pool, demoUsers: DemoUser[]) {
+  const identities = new Map(demoUsers.map(user => [user.token, user.id]));
+  const dummySalt = randomBytes(16);
+  app.decorateRequest('actorId', '');
+  app.addHook('onRequest', async (_, reply) => { reply.header('Cache-Control', 'no-store'); });
+
+  app.post<{ Body: { username: string; password: string } }>('/sessions', {
+    schema: { body: {
+      type: 'object', required: ['username', 'password'], additionalProperties: false,
+      properties: {
+        username: { type: 'string', pattern: '^[a-z0-9_]{1,64}$' },
+        password: { type: 'string', minLength: 1, maxLength: 256 },
+      },
+    } },
+  }, async (request, reply) => {
+    const { username, password } = request.body;
+    const { rows: [user] } = await pool.query('SELECT * FROM ledger.lookup_login($1)', [username]);
+    const candidate = await passwordHash(password, user?.salt ?? dummySalt);
+    if (!user || !timingSafeEqual(candidate, user.password_hash)) {
+      return reply.code(401).send({ error: 'invalid_credentials' });
+    }
+    const token = randomBytes(32).toString('base64url');
+    const { rows: [session] } = await pool.query('SELECT ledger.start_session($1,$2) AS expiry',
+      [user.user_id, digest(token)]);
+    return reply.code(201).send({ token, expiresAt: session.expiry });
+  });
+
+  app.delete('/sessions/current', async (request, reply) => {
+    const token = bearer(request);
+    if (!token) return reply.code(401).send({ error: 'unauthorized' });
+    const { rows: [result] } = await pool.query('SELECT ledger.end_session($1) AS revoked', [digest(token)]);
+    if (!result.revoked) return reply.code(401).send({ error: 'unauthorized' });
+    return reply.code(204).send();
+  });
+
+  return async function authenticate(request: FastifyRequest, reply: FastifyReply) {
+    const token = bearer(request);
+    if (!token) return reply.code(401).send({ error: 'unauthorized' });
+    const actor = identities.get(token) ??
+      (await pool.query('SELECT ledger.session_user($1) AS id', [digest(token)])).rows[0].id;
+    if (!actor) return reply.code(401).send({ error: 'unauthorized' });
+    request.actorId = actor;
+  };
+}

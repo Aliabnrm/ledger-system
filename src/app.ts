@@ -1,0 +1,163 @@
+import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
+import { installAuth, type DemoUser } from './auth.js';
+import type { Pool } from 'pg';
+
+
+type PaymentBody = { sourceAccountId?: string; destinationAccountId: string; amountCents: string; currency: 'USD' };
+type OperationResult = { id: string; outcome: 'posted' | 'rejected'; rejection_code: string | null };
+type AccountRow = { id: string; status: string; currency: string; balance_cents: string };
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    actorId: string;
+  }
+}
+
+export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
+  const app = Fastify({
+    logger,
+    bodyLimit: 10240,
+    ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
+  });
+  const authenticate = installAuth(app, pool, users);
+  const uuidSchema = { type: 'string', format: 'uuid' };
+
+  app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
+    if (error.statusCode && error.statusCode < 500) {
+      return reply.code(error.statusCode).send({ error: 'invalid_request' });
+    }
+    request.log.error({ requestId: request.id }, 'Request failed');
+    return reply.code(503).send({ error: 'service_unavailable' });
+  });
+
+  function accountResponse(row: AccountRow) {
+    return { id: row.id, status: row.status, currency: row.currency, balanceCents: row.balance_cents };
+  }
+
+  app.get('/accounts', { onRequest: authenticate }, async request => {
+    const result = await pool.query<AccountRow>('SELECT * FROM ledger.list_accounts($1)', [request.actorId]);
+    return { accounts: result.rows.map(accountResponse) };
+  });
+
+  app.post('/accounts', {
+    onRequest: authenticate,
+    schema: { body: { type: 'object', additionalProperties: false } },
+  }, async (request, reply) => {
+    try {
+      const { rows: [account] } = await pool.query<{ id: string }>(
+        'SELECT ledger.open_account($1) AS id', [request.actorId],
+      );
+      return reply.code(201).header('Location', `/accounts/${account.id}`).send(account);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'forbidden') return reply.code(403).send({ error: 'forbidden' });
+      request.log.error(error);
+      return reply.code(503).send({ error: 'account_creation_result_unknown' });
+    }
+  });
+
+  app.get<{ Params: { id: string } }>('/accounts/:id', {
+    onRequest: authenticate,
+    schema: {
+      params: { type: 'object', required: ['id'], properties: { id: uuidSchema } },
+    },
+  }, async (request, reply) => {
+    try {
+      const { rows: [account] } = await pool.query<AccountRow>(
+        'SELECT * FROM ledger.read_account($1,$2)', [request.actorId, request.params.id],
+      );
+      if (!account) return reply.code(404).send({ error: 'account_not_found' });
+      return reply.send(accountResponse(account));
+    } catch (error) {
+      request.log.error(error);
+      return reply.code(503).send({ error: 'database_unavailable' });
+    }
+  });
+
+  app.patch<{ Params: { id: string }; Body: { status: 'active' | 'suspended'; reason: string } }>(
+    '/accounts/:id/status', {
+      onRequest: authenticate,
+      schema: {
+        params: { type: 'object', required: ['id'], properties: { id: uuidSchema } },
+        body: {
+          type: 'object', additionalProperties: false, required: ['status', 'reason'],
+          properties: {
+            status: { type: 'string', enum: ['active', 'suspended'] },
+            reason: { type: 'string', pattern: '\\S' },
+          },
+        },
+      },
+    }, async (request, reply) => {
+      const { id } = request.params;
+      const { status, reason } = request.body;
+      try {
+        await pool.query('SELECT ledger.set_account_status($1,$2,$3,$4)',
+          [request.actorId, id, status, reason.trim()]);
+        return { id, status };
+      } catch (error) {
+        if (error instanceof Error && error.message === 'forbidden') {
+          return reply.code(403).send({ error: 'forbidden' });
+        }
+        if (error instanceof Error && error.message === 'account_not_found') {
+          return reply.code(404).send({ error: 'account_not_found' });
+        }
+        throw error;
+      }
+    },
+  );
+
+  const paymentFields = {
+    destinationAccountId: uuidSchema,
+    amountCents: { type: 'string', pattern: '^[1-9][0-9]{0,18}$' },
+    currency: { type: 'string', const: 'USD' },
+  };
+  for (const kind of ['transfer', 'deposit'] as const) {
+    const properties = kind === 'transfer' ? { ...paymentFields, sourceAccountId: uuidSchema } : paymentFields;
+    app.post<{ Body: PaymentBody }>(`/${kind}s`, {
+      onRequest: authenticate,
+      schema: {
+        body: { type: 'object', additionalProperties: false, required: Object.keys(properties), properties },
+      },
+    }, (request, reply) => postPayment(kind, request, reply));
+  }
+
+  async function postPayment(
+    kind: 'deposit' | 'transfer', request: FastifyRequest<{ Body: PaymentBody }>, reply: FastifyReply,
+  ) {
+    const key = request.headers['idempotency-key'];
+    if (typeof key !== 'string' || key.trim() !== key || key.length < 1 || key.length > 200) {
+      return reply.code(400).send({ error: 'invalid_idempotency_key' });
+    }
+    if (BigInt(request.body.amountCents) > 9223372036854775807n) {
+      return reply.code(400).send({ error: 'invalid_amount' });
+    }
+    const connection = await pool.connect().catch(error => {
+      request.log.error(error);
+      return null;
+    });
+    if (!connection) return reply.code(503).send({ error: 'database_unavailable' });
+    let committed = false;
+    try {
+      await connection.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+      const query = await connection.query<{ result: OperationResult }>(
+        'SELECT ledger.post_operation($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result',
+        [request.actorId, key, kind, request.body.sourceAccountId ?? null, request.body.destinationAccountId,
+          request.body.amountCents, null, null, request.body.currency],
+      );
+      const result = query.rows[0].result;
+      await connection.query('COMMIT');
+      committed = true;
+      const status = result.outcome === 'posted' ? 201 : result.rejection_code === 'forbidden' ? 403 : 422;
+      return reply.code(status).send({ id: result.id, outcome: result.outcome, rejectionCode: result.rejection_code });
+    } catch (error) {
+      if (!committed) await connection.query('ROLLBACK').catch(() => {});
+      if (error instanceof Error && error.message === 'idempotency_conflict') {
+        return reply.code(409).send({ error: 'idempotency_conflict' });
+      }
+      request.log.error(error);
+      return reply.code(503).send({ error: `${kind}_result_unknown`, message: 'Retry the same request with the same idempotency key.' });
+    } finally {
+      connection.release();
+    }
+  }
+  return app;
+}
