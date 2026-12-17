@@ -19,6 +19,10 @@ try {
   if (!installed.rows[0].sessions) {
     await owner.query(await readFile(new URL('../db/006_sessions.sql', import.meta.url), 'utf8'));
   }
+  const scenario = process.argv[2];
+  if (scenario === 'history') {
+    await owner.query(await readFile(new URL('../db/007_history.sql', import.meta.url), 'utf8'));
+  }
   await owner.query('BEGIN');
   for (const name of ['alice', 'bob', 'admin']) {
     const role = name === 'admin' ? 'admin' : 'customer';
@@ -48,7 +52,50 @@ try {
       { username: name + '_' + run, password: passwords.get(name) });
     return result.token as string;
   }
-  if (process.argv[2] === 'funding') {
+  if (scenario === 'history') {
+    const alice = await login('alice');
+    const bob = await login('bob');
+    const admin = await login('admin');
+    const source = (await call('POST', '/accounts', 201, alice, {})).id;
+    const destination = (await call('POST', '/accounts', 201, bob, {})).id;
+    const payload = { sourceAccountId: source, destinationAccountId: destination, amountCents: '3000', currency: 'USD' };
+
+    console.log('1. Fund Alice with $100 and send $30 to Bob.');
+    await call('POST', '/deposits', 201, admin, { destinationAccountId: source, amountCents: '10000', currency: 'USD' }, 'fund');
+    const payment = await call('POST', '/transfers', 201, alice, payload, 'transfer');
+    const path = '/operations/' + payment.id;
+    console.log('2. Filter Alice’s history to posted transfers. View the same journal as Alice and as an admin.');
+    const history = await call('GET', '/accounts/' + source + '/operations?type=transfer&status=posted', 200, alice);
+    assert.deepEqual(history.operations.map((item: { id: string }) => item.id), [payment.id]);
+    const herView = await call('GET', path, 200, alice);
+    const fullView = await call('GET', path, 200, admin);
+    assert.equal(herView.entries.length, 1);
+    assert.equal(fullView.entries.length, 2);
+    console.log('Alice sees her debit. The administrator sees Alice’s debit and Bob’s credit.');
+    console.log('3. Reverse the transfer and retry using the same key.');
+    const url = '/transfers/' + payment.id + '/reversals';
+    const reason = { reason: 'Correct test payment' };
+    const reversal = await call('POST', url, 201, admin, reason, 'reverse');
+    assert.deepEqual(await call('POST', url, 201, admin, reason, 'reverse'), reversal);
+    const original = await call('GET', path, 200, alice);
+    const correction = await call('GET', '/operations/' + reversal.id, 200, admin);
+    assert.equal(original.reversalId, reversal.id);
+    assert.equal(correction.originalId, payment.id);
+    assert.equal(original.status, 'posted');
+    assert.notEqual(original.journalId, correction.journalId);
+    assert.equal((await call('GET', '/accounts/' + source, 200, alice)).balanceCents, '10000');
+    assert.equal((await call('GET', '/accounts/' + destination, 200, bob)).balanceCents, '0');
+    console.log('Two linked journals. Alice is back at $100 and Bob is at $0.');
+    console.log('4. Bob spends the money from a second transfer before the admin reverses it.');
+    const second = await call('POST', '/transfers', 201, alice, payload, 'second-transfer');
+    const thirdAccount = (await call('POST', '/accounts', 201, bob, {})).id;
+    await call('POST', '/transfers', 201, bob, { ...payload, sourceAccountId: destination, destinationAccountId: thirdAccount }, 'spend');
+    const rejected = await call('POST', '/transfers/' + second.id + '/reversals', 422, admin, reason, 'try-reverse');
+    assert.equal(rejected.rejectionCode, 'insufficient_funds');
+    const detail = await call('GET', '/operations/' + rejected.id, 200, admin);
+    assert.equal(detail.journalId, null);
+    console.log('Reversal rejected. No correction journal was created.');
+  } else if (scenario === 'funding') {
     const alice = await login('alice');
     const bob = await login('bob');
     const admin = await login('admin');

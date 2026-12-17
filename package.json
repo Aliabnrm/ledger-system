@@ -14,7 +14,8 @@
     "demo:transfer": "node --env-file=.env --import tsx scripts/demo-transfer.ts",
     "demo:accounts": "node --env-file=.env --import tsx scripts/demo-accounts.ts",
     "demo:auth": "node --env-file=.env --import tsx scripts/demo-auth.ts",
-    "demo:funding": "node --env-file=.env --import tsx scripts/demo-auth.ts funding"
+    "demo:funding": "node --env-file=.env --import tsx scripts/demo-auth.ts funding",
+    "demo:history": "node --env-file=.env --import tsx scripts/demo-auth.ts history"
   },
   "devDependencies": {
     "@rolldown/binding-darwin-arm64": "^1.5.1",

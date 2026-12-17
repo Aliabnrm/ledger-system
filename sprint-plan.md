@@ -44,13 +44,15 @@ Use system-design.md for the schema and ADR-01 through ADR-05. This plan orders 
 
 **Review** — Run `npm run demo:funding`. The two lock-order tests use separate PostgreSQL connections and check actual blocking.
 
-## Sprint 3 · History, status and corrections
+## Sprint 3 · History, status and corrections · Implemented
 
-- [ ] Implement GET /accounts/{id}/operations and GET /operations/{id}. Support date range, status, type, amount range and stable pagination by timestamp and ID. Restrict rejected attempts to the authorized initiator and administrators. Scope accounting details to the caller.
-- [ ] Add POST /transfers/{id}/reversals. Proposed policy allows one full administrator reversal with a reason, both accounts active and sufficient recipient funds. Link both records in history. Keep the original entry immutable.
-- [ ] Verify filters with equal timestamps, empty pages, private data and attempts to reverse a deposit, a rejection or an already reversed payment.
+- [x] Implement GET /accounts/{id}/operations and GET /operations/{id}. Support date range, status, type, amount range and stable pagination by timestamp and ID. Restrict rejected attempts to the authorized initiator and administrators. Scope accounting details to the caller.
+- [x] Add POST /transfers/{id}/reversals. The policy allows one full administrator reversal with a reason, both accounts active and sufficient recipient funds. Link both records in history. Keep the original entry immutable.
+- [x] Verify filters with equal timestamps, empty pages, private data and attempts to reverse a deposit, a rejection or an already reversed payment.
 
 **Pass** — Reverse the $30 payment. Balances return to $100 and $0. Both original and reversal remain posted as separate journals. In a second fixture Bob spends the $30 first. A reversal rejects and creates zero entries. Two simultaneous reversal requests with enough funds for both produce one correction.
+
+**Review** — Run `npm run demo:history` to inspect both journals and trigger a reversal with insufficient funds.
 
 ## Sprint 4 · Reliability under failure
 

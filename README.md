@@ -2,6 +2,20 @@
 
 This learning project contains a PostgreSQL ledger and a Fastify API for opening accounts, reading balances, and transferring money. The API accepts password sessions and listens on 127.0.0.1. Explicit demo mode also supports Alice’s original demo token. Administrators can fund accounts and change their status.
 
+## Sprint 3 · History and reversals
+
+With the local demo configured, run `npm run demo:db:start` and `npm run demo:history`. The walkthrough starts a temporary server and applies the history migration to that demo database. From a fresh Git checkout, run `npm ci` and use the fresh setup instructions below first.
+
+| Request | Behavior |
+|---|---|
+| GET /accounts/{id}/operations | Returns newest first. Optional filters are from (inclusive), to (exclusive), status (posted or rejected), type (deposit, transfer or reversal), minCents and maxCents. Timestamps use RFC 3339 and amounts are integer cents. |
+| GET /operations/{id} | Returns status, journal ID, visible entries and links between the original and its posted reversal. Customers see their entries. Administrators see the complete journal. |
+| POST /transfers/{id}/reversals | Requires an administrator, a nonblank reason and Idempotency-Key. Returns 201 on success, 403 for a customer, 409 for changed details under the same key and 422 for an ineligible transfer. |
+
+History pages default to 20 results and allow up to 100. Send the returned nextCursor as cursor with the same filters to fetch the next page. A null cursor means the page is the last. Unauthorized reads return 404. Rejected operations are visible only to the initiator and administrators.
+
+A reversal creates a separate journal, leaves the original posted and moves the full amount back. Both accounts must be active, and the recipient must still have enough funds. The same key replays the recorded outcome. A second reversal with a new key rejects after the first one posts.
+
 ## Sprint 2 · Funding and suspension
 
 Run `npm run demo:db:start` followed by `npm run demo:funding`. The script starts a temporary HTTP server and uses password sessions. Each run creates fresh users and accounts, adds $100 of simulated cash, and retains the financial records in the local demo database. The original demo accounts have separate balances.

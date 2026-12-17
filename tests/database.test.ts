@@ -80,7 +80,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -535,6 +535,89 @@ describe('funding and account controls', () => {
     } finally {
       await app.close();
       await pool.end();
+    }
+  });
+});
+
+describe('history and reversal HTTP API', () => {
+  function historyApp() {
+    const pool = new pg.Pool({ connectionString: databaseUrl.toString(), options: '-c role=ledger_runtime' });
+    const app = buildApp(pool, [{ token: 'alice', id: alice }, { token: 'bob', id: bob }, { token: 'admin', id: admin }], false);
+    const read = (token: string, url: string) => app.inject({ url, headers: { authorization: 'Bearer ' + token } });
+    const reverse = (token: string, id: string, key = randomUUID(), reason = 'Correction') => app.inject({
+      method: 'POST', url: '/transfers/' + id + '/reversals', payload: { reason },
+      headers: { authorization: 'Bearer ' + token, 'idempotency-key': key },
+    });
+    return { read, reverse, async close() { await app.close(); await pool.end(); } };
+  }
+
+  test('filters history, preserves timestamp ties and hides rejected attempts from other customers', async () => {
+    const api = historyApp();
+    const path = '/accounts/' + a + '/operations';
+    try {
+      await owner.query("ALTER TABLE ledger.operations ALTER COLUMN created_at SET DEFAULT '2025-01-01 00:00:00.123456+00'");
+      const payments = [await transfer('2500'), await transfer('2000'), await transfer('1500')];
+      const failed = await transfer('999999');
+      const query = '?type=transfer&status=posted&from=2025-01-01T00:00:00Z&to=2025-01-02T00:00:00Z&minCents=1500&maxCents=2500&limit=2';
+      const first = await api.read('alice', path + query);
+      expect(first.statusCode).toBe(200);
+      const next = await api.read('alice', path + query + '&cursor=' + first.json().nextCursor);
+      const expectedIds = payments.map(payment => payment.id).sort().reverse();
+      expect(first.json().operations.map((item: {id: string}) => item.id)).toEqual(expectedIds.slice(0, 2));
+      expect(next.json().operations.map((item: {id: string}) => item.id)).toEqual(expectedIds.slice(2));
+      expect(next.json().nextCursor).toBeNull();
+      expect((await api.read('alice', path + '?type=reversal')).json()).toEqual({ operations: [], nextCursor: null });
+      expect((await api.read('alice', path + '?minCents=2001&maxCents=2500')).json().operations.map((item: {id: string}) => item.id)).toEqual([payments[0].id]);
+      expect((await api.read('alice', path + '?minCents=3&maxCents=1')).statusCode).toBe(400);
+      expect((await api.read('alice', path + '?cursor=' + randomUUID())).statusCode).toBe(400);
+      expect((await api.read('bob', path)).statusCode).toBe(404);
+      expect((await api.read('bob', '/accounts/' + b + '/operations?status=rejected')).json().operations).toEqual([]);
+      expect((await api.read('bob', '/operations/' + failed.id)).statusCode).toBe(404);
+      expect((await api.read('alice', '/operations/' + failed.id)).json()).toMatchObject({ status: 'rejected', entries: [] });
+    } finally {
+      await owner.query('ALTER TABLE ledger.operations ALTER COLUMN created_at SET DEFAULT clock_timestamp()');
+      await api.close();
+    }
+  });
+
+  test('shows scoped accounting details and appends one full reversal with a linked journal', async () => {
+    const api = historyApp();
+    try {
+      const completed = await transfer();
+      const path = '/operations/' + completed.id;
+      const aliceDetail = (await api.read('alice', path)).json();
+      const bobDetail = (await api.read('bob', path)).json();
+      const adminDetail = (await api.read('admin', path)).json();
+      expect(aliceDetail.entries).toMatchObject([{ accountId: a, side: 'debit', amountCents: '3000' }]);
+      expect(bobDetail.entries).toMatchObject([{ accountId: b, side: 'credit', amountCents: '3000' }]);
+      expect(adminDetail.entries).toHaveLength(2);
+      expect((await api.reverse('alice', completed.id)).statusCode).toBe(403);
+      const key = randomUUID();
+      const reversed = await api.reverse('admin', completed.id, key);
+      expect(reversed.statusCode).toBe(201);
+      expect((await api.reverse('admin', completed.id, key)).json()).toEqual(reversed.json());
+      expect((await api.reverse('admin', completed.id, key, 'Different reason')).statusCode).toBe(409);
+      expect((await api.reverse('admin', completed.id)).json().rejectionCode).toBe('already_reversed');
+      const original = (await api.read('admin', path)).json();
+      expect(original).toMatchObject({ status: 'posted', journalId: adminDetail.journalId, reversalId: reversed.json().id });
+      expect(original.entries).toEqual(adminDetail.entries);
+      const reversal = (await api.read('admin', '/operations/' + reversed.json().id)).json();
+      expect(reversal).toMatchObject({ type: 'reversal', originalId: completed.id, reason: 'Correction', status: 'posted' });
+      expect(reversal.journalId).not.toBe(original.journalId);
+      expect(await balances(a, b)).toEqual(['10000', '0']);
+      const deposit = await command(runtime, { actor: admin, type: 'deposit', amount: '1', destination: a });
+      const rejected = await transfer('999999');
+      for (const id of [deposit.id, rejected.id, randomUUID()]) {
+        expect((await api.reverse('admin', id)).json().rejectionCode).toBe('invalid_original');
+      }
+      const spent = await transfer();
+      await command(runtime, { actor: bob, type: 'transfer', source: b, destination: c, amount: '3000' });
+      const refused = await api.reverse('admin', spent.id);
+      expect(refused.statusCode).toBe(422);
+      expect(refused.json().rejectionCode).toBe('insufficient_funds');
+      expect((await api.read('admin', '/operations/' + refused.json().id)).json().entries).toEqual([]);
+    } finally {
+      await api.close();
     }
   });
 });

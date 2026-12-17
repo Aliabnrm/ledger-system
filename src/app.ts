@@ -105,6 +105,61 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
     },
   );
 
+  const idParams = { type: 'object', required: ['id'], properties: { id: uuidSchema } };
+  const cents = { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})$' };
+  app.get<{ Params: { id: string }; Querystring: Record<string, string> }>('/accounts/:id/operations', {
+    onRequest: authenticate,
+    schema: {
+      params: idParams,
+      querystring: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' },
+          status: { type: 'string', enum: ['posted', 'rejected'] },
+          type: { type: 'string', enum: ['deposit', 'transfer', 'reversal'] },
+          minCents: cents, maxCents: cents, cursor: uuidSchema,
+          limit: { type: 'string', pattern: '^([1-9][0-9]?|100)$' },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const { minCents = '0', maxCents = '9223372036854775807' } = request.query;
+    if (BigInt(minCents) > BigInt(maxCents) || BigInt(maxCents) > 9223372036854775807n) {
+      return reply.code(400).send({ error: 'invalid_amount_range' });
+    }
+    try {
+      const { rows: [row] } = await pool.query('SELECT ledger.account_history($1,$2,$3) AS page',
+        [request.actorId, request.params.id, request.query]);
+      return row.page ?? reply.code(404).send({ error: 'account_not_found' });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && ['22023', '22007', '22008'].includes(String(error.code))) {
+        return reply.code(400).send({ error: 'invalid_filter' });
+      }
+      throw error;
+    }
+  });
+
+  app.get<{ Params: { id: string } }>('/operations/:id', {
+    onRequest: authenticate, schema: { params: idParams },
+  }, async (request, reply) => {
+    const { rows: [row] } = await pool.query('SELECT ledger.operation_detail($1,$2) AS detail',
+      [request.actorId, request.params.id]);
+    return row.detail ?? reply.code(404).send({ error: 'operation_not_found' });
+  });
+
+  app.post<{ Params: { id: string }; Body: { reason: string } }>('/transfers/:id/reversals', {
+    onRequest: authenticate,
+    schema: {
+      params: idParams,
+      body: {
+        type: 'object', additionalProperties: false, required: ['reason'],
+        properties: { reason: { type: 'string', pattern: '\\S' } },
+      },
+    },
+  }, (request, reply) => postPayment(request, reply, {
+    kind: 'reversal', originalId: request.params.id, reason: request.body.reason.trim(),
+  }));
+
   const paymentFields = {
     destinationAccountId: uuidSchema,
     amountCents: { type: 'string', pattern: '^[1-9][0-9]{0,18}$' },
@@ -117,17 +172,19 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
       schema: {
         body: { type: 'object', additionalProperties: false, required: Object.keys(properties), properties },
       },
-    }, (request, reply) => postPayment(kind, request, reply));
+    }, (request, reply) => postPayment(request, reply, { ...request.body, kind }));
   }
 
   async function postPayment(
-    kind: 'deposit' | 'transfer', request: FastifyRequest<{ Body: PaymentBody }>, reply: FastifyReply,
+    request: FastifyRequest, reply: FastifyReply,
+    payment: (PaymentBody & { kind: 'deposit' | 'transfer' }) | { kind: 'reversal'; originalId: string; reason: string },
   ) {
+    const { kind } = payment;
     const key = request.headers['idempotency-key'];
     if (typeof key !== 'string' || key.trim() !== key || key.length < 1 || key.length > 200) {
       return reply.code(400).send({ error: 'invalid_idempotency_key' });
     }
-    if (BigInt(request.body.amountCents) > 9223372036854775807n) {
+    if (kind !== 'reversal' && BigInt(payment.amountCents) > 9223372036854775807n) {
       return reply.code(400).send({ error: 'invalid_amount' });
     }
     const connection = await pool.connect().catch(error => {
@@ -140,8 +197,10 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
       await connection.query('BEGIN ISOLATION LEVEL READ COMMITTED');
       const query = await connection.query<{ result: OperationResult }>(
         'SELECT ledger.post_operation($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result',
-        [request.actorId, key, kind, request.body.sourceAccountId ?? null, request.body.destinationAccountId,
-          request.body.amountCents, null, null, request.body.currency],
+        kind === 'reversal'
+          ? [request.actorId, key, kind, null, null, null, payment.originalId, payment.reason, 'USD']
+          : [request.actorId, key, kind, payment.sourceAccountId ?? null, payment.destinationAccountId,
+            payment.amountCents, null, null, payment.currency],
       );
       const result = query.rows[0].result;
       await connection.query('COMMIT');
