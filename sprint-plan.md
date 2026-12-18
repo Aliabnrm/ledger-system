@@ -82,13 +82,15 @@ Use system-design.md for the schema and ADR-01 through ADR-05. This plan orders 
 
 **Review** — Run `npm run demo:receipts` and the receipt recovery tests. Engineering review is pending. See [the sprint prompts](sprint-prompts.md).
 
-## Sprint 7 · Optional web interface and design system
+## Sprint 7 · Web interface and design system · Implemented
 
-- [ ] Define accessible color, spacing and typography tokens, exact USD formatting, account selector, amount input, confirmation, status labels, history table and error messages. Include focus, loading, empty and retry states. Use text alongside color.
-- [ ] Build customer account, transfer, history and detail views. Add administrator funding, suspension, reversal and reconciliation screens with reason capture.
-- [ ] Test keyboard and mobile flows. Simulate a lost response and reuse the original key when retrying. Verify permissions through the API.
+- [x] Define accessible color, spacing and typography tokens, exact USD formatting, account selector, amount input, confirmation, status labels, history table and error messages. Include focus, loading, empty and retry states. Use text alongside color.
+- [x] Build customer account, transfer, history and detail views. Add administrator funding, suspension, reversal and reconciliation screens with reason capture.
+- [x] Test keyboard and mobile flows. Simulate a lost response and reuse the original key when retrying. Verify permissions through the API.
 
 **Pass** — A customer can send $30, recover from a timeout and find exactly one payment. An administrator can trace its journal and perform an eligible reversal. The customer sees the linked correction.
+
+**Review** — Run `npm run demo:web` for interactive sign-ins and `npm run verify:ui` for the lost-response browser test. Independent review is pending.
 
 ## Architecture and release checks
 

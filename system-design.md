@@ -115,3 +115,13 @@ The worker atomically claims one available row with an ordered SKIP LOCKED query
 Use one job per worker at a time. Add workers only when queue age and database capacity justify it. Consider a broker if multiple independent consumers need distribution or measured polling overhead becomes material. External email delivery would need provider-side deduplication or another recovery strategy. Database uniqueness alone guarantees one stored receipt.
 
 The local worker uses the trusted runtime login and calls only receipt functions. A separately deployed worker should have a dedicated login restricted to claim, issue and finish. Migration rollback consists of stopping workers and disabling the queue trigger in a controlled migration. Preserve outbox and receipt rows for recovery and account for postings made while disabled.
+
+## ADR-09 · Same-origin React interface and durable client intent
+
+Customers need an interactive review step and a recoverable uncertain payment. A React application built by Vite supplies local form and view state while reusing all existing endpoints. Serving its static files from Fastify keeps the browser on one origin. A separate Next.js server would add deployment and request coordination to this simulation. Revisit that choice if server rendering or a separate frontend deployment becomes a requirement.
+
+Follow the [Vite React template entry-point structure](https://github.com/vitejs/vite/blob/main/packages/create-vite/template-react-ts/src/main.tsx) and the [React state guidance](https://react.dev/learn/choosing-the-state-structure). No external application source was copied. The client handles selection, confirmation and persisted request intent. PostgreSQL remains authoritative for completed operations. Session lookup supplies the role from a server-owned record.
+
+Store the same body and key before posting and retain them across timeouts and reloads. A server-side draft model could support recovery across devices, at the cost of new storage and lifecycle rules. The current sessionStorage policy covers a tab and its reloads. A Content Security Policy restricts scripts, fonts and connections to the same origin. Token expiry and revocation are enforced on every authenticated request.
+
+Migration 010 adds profile and account directory read functions. Existing account and financial records are preserved. Rollback can stop serving /ui/ while retaining the API and database functions. Independent engineering approval is pending.

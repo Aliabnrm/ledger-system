@@ -82,7 +82,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -424,6 +424,9 @@ describe('password sessions and account authorization', () => {
         return { authorization: 'Bearer ' + result.json().token };
       }
       const first = await signIn('alice');
+      const profile = await app.inject({ url: '/sessions/current', headers: first });
+      expect(profile.json()).toEqual({ id: alice, role: 'customer', username: 'alice' });
+      expect((await app.inject({ url: '/sessions/current' })).statusCode).toBe(401);
       const second = await signIn('bob');
       const auditor = await signIn('admin');
       const list = (headers: typeof first) => app.inject({ url: '/accounts', headers });

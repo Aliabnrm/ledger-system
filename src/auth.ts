@@ -54,12 +54,17 @@ export function installAuth(app: FastifyInstance, pool: Pool, demoUsers: DemoUse
     return reply.code(204).send();
   });
 
-  return async function authenticate(request: FastifyRequest, reply: FastifyReply) {
+  async function authenticate(request: FastifyRequest, reply: FastifyReply) {
     const token = bearer(request);
     if (!token) return reply.code(401).send({ error: 'unauthorized' });
     const actor = identities.get(token) ??
       (await pool.query('SELECT ledger.session_user($1) AS id', [digest(token)])).rows[0].id;
     if (!actor) return reply.code(401).send({ error: 'unauthorized' });
     request.actorId = actor;
-  };
+  }
+  app.get('/sessions/current', { onRequest: authenticate }, async request => {
+    const { rows: [row] } = await pool.query('SELECT ledger.user_profile($1) AS user', [request.actorId]);
+    return row.user;
+  });
+  return authenticate;
 }

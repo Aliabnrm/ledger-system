@@ -5,7 +5,7 @@ import { databaseCode, paymentStatus, postPayment as executePayment, validPaymen
 
 
 type PaymentBody = { sourceAccountId?: string; destinationAccountId: string; amountCents: string; currency: 'USD' };
-type AccountRow = { id: string; status: string; currency: string; balance_cents: string };
+type AccountRow = { id: string; status: string; currency: string; balance_cents: string; owner_name?: string };
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -40,8 +40,8 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
   }
 
   app.get('/accounts', { onRequest: authenticate }, async request => {
-    const result = await pool.query<AccountRow>('SELECT * FROM ledger.list_accounts($1)', [request.actorId]);
-    return { accounts: result.rows.map(accountResponse) };
+    const result = await pool.query<AccountRow>('SELECT * FROM ledger.browse_accounts($1)', [request.actorId]);
+    return { accounts: result.rows.map(row => ({ ...accountResponse(row), ownerName: row.owner_name })) };
   });
 
   app.post('/accounts', {

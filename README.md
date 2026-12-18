@@ -4,6 +4,38 @@ This learning project contains a PostgreSQL ledger and a Fastify API for opening
 
 [Engineering prompts for all seven sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
 
+## Sprint 7 · Customer and administrator workspace
+
+In the prepared Desktop copy, run:
+
+```sh
+cd ~/Desktop/ledger-system
+npm run demo:db:start
+npm run demo:web
+npm run build
+npm start
+```
+
+Open http://127.0.0.1:3000/ui/. If port 3000 is already occupied, start with `PORT=3001 npm start` and open http://127.0.0.1:3001/ui/. The web setup prints local usernames and passwords and saves them in the ignored .demo-web.json file. It creates new Alice and Bob accounts, seeds Alice with $100 and preserves these accounts on subsequent runs. Administrators can inspect all demo users, including accounts from prior walkthroughs. Run `npm run worker` in another terminal for receipts.
+
+### Learn the flow
+
+1. Sign in as Alice. Copy Bob's account ID from .demo-web.json. Choose Send money, enter that ID and 30.00 USD, then review and confirm.
+2. Verify Alice has $70. Open Activity and select the payment to inspect its ID, status and visible ledger entries.
+3. Sign out and sign in as the administrator. In Activity, select Alice's account, view the transfer and choose Reverse full transfer. Enter a reason and confirm.
+4. Alice's balance returns to $100. The original payment links to its reversal. In Operations, run reconciliation and inspect the audit trail.
+5. In an automated experiment, the browser loses the response after commit, reloads and retries. The same key produces one journal. Run the browser check below to reproduce it.
+
+Use Change account status in Overview for suspension and reactivation. Add funds opens an administrator-only deposit form. The browser preserves a pending payment across reloads in that tab. It uses the same request and key when you choose Retry original request.
+
+```sh
+TEST_DATABASE_URL="postgresql://$(id -un)@127.0.0.1:55440/postgres" npm run verify:ui
+```
+
+The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing installations need migration 010 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
+
+See [the UI structure and design system](web/DESIGN.md) and [ADR-09](system-design.md#adr-09--same-origin-react-interface-and-durable-client-intent). Browser verification covers the tested paths. Independent human review remains pending.
+
 ## Sprint 6 · Receipt delivery
 
 In the prepared Desktop demo, run `npm run demo:db:start` and `npm run demo:receipts`. This upgrades the local schema, creates fresh demo users, funds Alice with $100 and sends Bob $30 twice under one key. The walkthrough processes queued receipts and checks that both people see the same transfer receipt. It retains these simulated records. The funding deposit has its own receipt.

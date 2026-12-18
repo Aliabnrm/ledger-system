@@ -1,0 +1,31 @@
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, public data?: unknown) {
+    super(code.replaceAll('_', ' '));
+  }
+}
+export async function request<T>(token: string | null, path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (token) headers.set('Authorization', 'Bearer ' + token);
+  if (options.body) headers.set('Content-Type', 'application/json');
+  const response = await fetch(path, { ...options, headers, signal: options.signal ?? AbortSignal.timeout(15000) });
+  const data = response.status === 204 ? null : await response.json();
+  if (!response.ok) throw new ApiError(response.status, data?.error ?? data?.rejectionCode ?? 'request_failed', data);
+  return data as T;
+}
+
+export function message(error: unknown) {
+  if (error instanceof ApiError) {
+    const text: Record<string, string> = {
+      invalid_credentials: 'The username or password is incorrect.',
+      insufficient_funds: 'This account has insufficient funds.',
+      account_suspended: 'An account is suspended. The request was rejected.',
+      forbidden: 'Your account does not have permission for this action.',
+      already_reversed: 'This transfer already has a posted reversal.',
+      invalid_original: 'Only a posted transfer can be reversed.',
+      unauthorized: 'Your session expired. Sign in again.',
+      invalid_request: 'Check the fields and try again.',
+    };
+    return text[error.code] ?? error.message;
+  }
+  return 'The connection failed. Check your connection and try again.';
+}

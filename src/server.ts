@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { installWeb } from './web.js';
 import { buildApp } from './app.js';
 import type { DemoUser } from './auth.js';
 
@@ -13,6 +14,7 @@ if (process.env.DEMO_MODE === 'true' && process.env.DEMO_USERS_BASE64) {
 }
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, application_name: 'ledger-api', connectionTimeoutMillis: 3000 });
 const app = buildApp(pool, users);
+await installWeb(app);
 pool.on('error', () => app.log.error('Idle PostgreSQL connection failed'));
 let checking = false;
 async function reconcile() {

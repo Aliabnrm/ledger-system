@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web/tsconfig.json",
     "start": "node --env-file=.env --import tsx src/server.ts",
     "demo:db:start": "sh scripts/demo-db-start.sh",
     "demo:db:stop": "pg_ctl -D .local-postgres/data stop -m fast",
@@ -19,19 +19,35 @@
     "verify:release": "tsx scripts/verify-release.ts",
     "demo:recovery": "node --env-file=.env --import tsx scripts/demo-auth.ts recovery",
     "worker": "node --env-file=.env --import tsx src/worker.ts",
-    "demo:receipts": "node --env-file=.env --import tsx scripts/demo-auth.ts receipts"
+    "demo:receipts": "node --env-file=.env --import tsx scripts/demo-auth.ts receipts",
+    "build": "tsc --noEmit -p web/tsconfig.json && vite build web --config web/vite.config.ts",
+    "demo:web": "node --env-file=.env --import tsx scripts/demo-web.ts",
+    "verify:ui": "npm run build && tsx scripts/verify-ui.ts"
   },
   "devDependencies": {
-    "@rolldown/binding-darwin-arm64": "^1.5.1",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.15.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "fast-check": "^5.0.1",
     "tsx": "^4.23.16",
     "typescript": "^5.9.0",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@fontsource/inter": "^5.3.2",
     "fastify": "^5.12.10",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "optionalDependencies": {
+    "@rolldown/binding-darwin-arm64": "^1.5.1",
+    "lightningcss-darwin-arm64": "^1.33.0"
   }
 }
