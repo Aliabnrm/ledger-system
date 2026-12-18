@@ -82,7 +82,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -951,4 +951,76 @@ describe('receipt recovery', () => {
       expect(await balances(a, b)).toEqual(['4000', '6000']);
     } finally { await api.close(); }
   });
+});
+
+describe('self-service identity', () => {
+  test('one confirmation funds one wallet, reset revokes sessions and blocks stale login checks', async () => {
+    const pool = new pg.Pool({ connectionString: databaseUrl.href, options: '-c role=ledger_runtime' });
+    const codes: string[] = [];
+    const app = buildApp(pool, [], false, { sandbox: true, deliver: async (_, __, code) => { codes.push(code); } });
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, payload });
+    const email = 'First@example.org';
+    const username = 'first_customer';
+    const password = randomUUID();
+    try {
+      await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin')");
+      const response = await post('/registrations', { email });
+      expect(response.statusCode).toBe(202);
+      expect(response.body).not.toContain(codes[0]);
+      expect((await post('/sessions', { username, password })).statusCode).toBe(401);
+      const body = { username, password, code: codes[0] };
+      const signup = '/registrations/confirm';
+      expect((await post(signup, { ...body, role: 'admin' })).statusCode).toBe(400);
+      expect((await post(signup, { ...body, password: 'short' })).statusCode).toBe(400);
+      expect((await post('/password-resets/confirm', { password, code: body.code })).statusCode).toBe(400);
+      await owner.query("INSERT INTO ledger.credentials VALUES ($1,'reserved_login',$2,$3)", [bob, Buffer.alloc(16), Buffer.alloc(64)]);
+      expect((await post(signup, { ...body, username: 'reserved_login' })).statusCode).toBe(409);
+      const results = await Promise.all([post(signup, body), post(signup, body)]);
+      expect(results.map(r => r.statusCode).sort()).toEqual([201, 400]);
+      const wallet = results.find(r => r.statusCode === 201)!.json().accountId;
+      expect(await balances(wallet)).toEqual(['10000']);
+      expect((await owner.query('SELECT FROM ledger.operations WHERE destination_account_id=$1', [wallet])).rowCount).toBe(1);
+      expect((await post('/registrations', { email: email.toLowerCase() })).body).toBe(response.body);
+      expect(codes).toHaveLength(1);
+      const login = await post('/sessions', { username, password });
+      const headers = { authorization: 'Bearer ' + login.json().token };
+      const current = () => app.inject({ url: '/sessions/current', headers });
+      expect((await app.inject({ method: 'PATCH', url: '/profile', headers,
+        payload: { displayName: 'A', role: 'admin' } })).statusCode).toBe(400);
+      const user = (await current()).json();
+      expect(user).toMatchObject({ username, role: 'customer', email: email.toLowerCase() });
+      const old = (await runtime.query('SELECT * FROM ledger.lookup_login($1)', [username])).rows[0];
+      const missing = await post('/password-resets', { email: 'absent@example.org' });
+      expect((await post('/password-resets', { email })).body).toBe(missing.body);
+      expect(codes).toHaveLength(2);
+      const reset = { code: codes[1], password: randomUUID() };
+      expect((await post('/password-resets/confirm', reset)).statusCode).toBe(204);
+      expect((await post('/password-resets/confirm', reset)).statusCode).toBe(400);
+      expect((await current()).statusCode).toBe(401);
+      expect((await runtime.query('SELECT ledger.checked_session($1,$2,$3) AS expiry',
+        [user.id, Buffer.alloc(32), old.salt])).rows[0].expiry).toBeNull();
+      expect((await post('/sessions', { username, password })).statusCode).toBe(401);
+      expect((await post('/sessions', { username, password: reset.password })).statusCode).toBe(201);
+    } finally { await app.close(); await pool.end(); }
+  }, 15000);
+
+  test('resend, expiry, throttling and registration without demo funding', async () => {
+    const pool = new pg.Pool({ connectionString: databaseUrl.href, options: '-c role=ledger_runtime' });
+    const codes: string[] = [];
+    const app = buildApp(pool, [], false, { deliver: async (_, __, code) => { codes.push(code); } });
+    const email = 'second@example.org';
+    const send = () => app.inject({ method: 'POST', url: '/registrations', payload: { email } });
+    const confirm = (code: string) => app.inject({ method: 'POST', url: '/registrations/confirm',
+      payload: { code, username: 'second_customer', password: randomUUID() } });
+    try {
+      await send(); await send();
+      expect((await confirm(codes[0])).statusCode).toBe(400);
+      await owner.query('UPDATE ledger.email_codes SET expires_at=now() WHERE email=$1', [email]);
+      expect((await confirm(codes[1])).statusCode).toBe(400);
+      await send();
+      expect(await balances((await confirm(codes[2])).json().accountId)).toEqual(['0']);
+      await send(); await send();
+      expect((await send()).statusCode).toBe(429);
+    } finally { await app.close(); await pool.end(); }
+  }, 10000);
 });

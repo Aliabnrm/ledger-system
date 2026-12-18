@@ -16,6 +16,10 @@ export async function request<T>(token: string | null, path: string, options: Re
 export function message(error: unknown) {
   if (error instanceof ApiError) {
     const text: Record<string, string> = {
+      rate_limited: 'Too many attempts. Wait a minute and try again.',
+      invalid_code: 'That code is invalid or expired. Request a new code.',
+      username_taken: 'That username is taken. Try another with the same code.',
+      email_unavailable: 'Email delivery is currently unavailable.',
       invalid_credentials: 'The username or password is incorrect.',
       insufficient_funds: 'This account has insufficient funds.',
       account_suspended: 'An account is suspended. The request was rejected.',

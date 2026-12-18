@@ -125,3 +125,15 @@ Follow the [Vite React template entry-point structure](https://github.com/vitejs
 Store the same body and key before posting and retain them across timeouts and reloads. A server-side draft model could support recovery across devices, at the cost of new storage and lifecycle rules. The current sessionStorage policy covers a tab and its reloads. A Content Security Policy restricts scripts, fonts and connections to the same origin. Token expiry and revocation are enforced on every authenticated request.
 
 Migration 010 adds profile and account directory read functions. Existing account and financial records are preserved. Rollback can stop serving /ui/ while retaining the API and database functions. Independent engineering approval is pending.
+
+## ADR-10 · Verify before enrollment
+
+Keep unverified requests outside users. Creating a pending customer first would reserve names
+and require an activation check on every login. Instead, email a random single-use code and
+let its holder choose credentials. Store only a digest for 15 minutes of validity.
+Follow [OWASP recovery guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+on generic responses, expiry and random tokens. A new request replaces the previous code.
+PostgreSQL consumes the code and creates the identity, wallet and optional sandbox posting
+in one transaction. A username conflict rolls back consumption. Reset and session creation
+serialize on credentials so an old password check cannot start a session after reset.
+Keep legacy logins unchanged. Only verified customers have email recovery.

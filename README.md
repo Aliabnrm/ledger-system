@@ -2,7 +2,27 @@
 
 This learning project contains a PostgreSQL ledger and a Fastify API for opening accounts, reading balances, and transferring money. The API accepts password sessions and listens on 127.0.0.1. Explicit demo mode also supports Alice’s original demo token. Administrators can fund accounts and change their status.
 
-[Engineering prompts for all seven sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+[Engineering prompts for all eight sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+
+## Sprint 8 · Create a wallet
+
+Run the Desktop setup below, including `npm run demo:web` to upgrade an existing Sprint 7 demo.
+Choose **Create account** and use a test email like `taylor@example.org`. The demo writes the latest
+eligible message to a private local file. To copy its code on macOS, run
+
+```sh
+sed -n '3p' ~/Desktop/ledger-system/.local-mail.txt | pbcopy
+```
+
+Paste the code, choose a unique username (3–32 lowercase letters, numbers or underscores)
+and a password of 15–256 characters. Sign in and check the $100 simulated deposit in Activity.
+Change your display name in **My profile**. Sign out and use **Forgot password?** with the same
+email. Copy the new code and change the password. The old password should fail and the
+new password should show the same wallet. Legacy demo users have no linked email.
+
+For a first payment, send $30 to the account ID saved for Bob in `.demo-web.json`. Your
+balance should fall to $70. The [identity contract](sprint-plan.md#sprint-8--self-service-customers)
+and [mail setup](operations.md#identity-and-mail) describe configuration and recovery.
 
 ## Sprint 7 · Customer and administrator workspace
 
@@ -32,7 +52,7 @@ Use Change account status in Overview for suspension and reactivation. Add funds
 TEST_DATABASE_URL="postgresql://$(id -un)@127.0.0.1:55440/postgres" npm run verify:ui
 ```
 
-The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing installations need migration 010 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
+The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing Sprint 6 installations need migrations 010 and 011 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
 
 See [the UI structure and design system](web/DESIGN.md) and [ADR-09](system-design.md#adr-09--same-origin-react-interface-and-durable-client-intent). Browser verification covers the tested paths. Independent human review remains pending.
 
@@ -102,7 +122,7 @@ The walkthrough upgrades an existing demo database if needed and starts its own 
 | GET /accounts/{id} | Returns the balance in cents. Private and missing accounts both return 404. |
 | DELETE /sessions/current | Revokes the supplied session and returns 204. Reusing it returns 401. |
 
-For an older demo installation, run the walkthrough once before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Credential provisioning is restricted to trusted setup code.
+Upgrade an older installation through migration 011 before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Self-service enrollment always creates a customer.
 
 ## Walk through an account
 

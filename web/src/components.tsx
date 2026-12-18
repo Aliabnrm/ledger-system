@@ -31,33 +31,6 @@ export function Modal({ title, children, close }: { title: string; children: Rea
     {children}
   </dialog>;
 }
-export function Login({ onLogin }: { onLogin: (username: string, password: string) => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError('');
-    const fields = new FormData(event.currentTarget);
-    try { await onLogin(String(fields.get('username')), String(fields.get('password'))); }
-    catch (error) { setError(message(error)); }
-    finally { setBusy(false); }
-  }
-  return <main className="login-layout">
-    <section className="login-story"><a className="brand" href="/ui/"><span className="brand-mark">L</span>Ledger</a>
-      <div><p className="eyebrow">FINANCIAL WORKSPACE</p><h1>Every movement.<br />A clear record.</h1>
-        <p>Manage your accounts, move funds, and follow the record from payment to receipt.</p></div>
-      <p className="login-footnote">A financial engineering simulation · USD</p>
-    </section>
-    <section className="login-panel"><form onSubmit={submit} className="login-form">
-      <p className="eyebrow">WELCOME BACK</p><h2>Sign in to Ledger</h2>
-      <p className="muted">Use the credentials from your local demo setup.</p>
-      <label>Username<input name="username" autoComplete="username" required autoFocus /></label>
-      <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
-      {error && <p role="alert" className="alert error">{error}</p>}
-      <button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-      <p className="small muted">Customer and administrator access use the same sign-in form.</p>
-    </form></section>
-  </main>;
-}
 export function AccountCards({ accounts, selected, choose, admin }: {
   accounts: Account[]; selected: string; choose: (id: string) => void; admin: boolean;
 }) {

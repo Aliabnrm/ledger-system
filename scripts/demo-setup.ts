@@ -27,9 +27,10 @@ try {
   ownerUrl.pathname = `/${database}`;
   demo = new Client({ connectionString: ownerUrl.toString() });
   await demo.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity']) {
     await demo.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
+  await demo.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin')");
   const users = await demo.query(`INSERT INTO ledger.users(identity_subject,role)
     VALUES ($1,'admin'),($2,'customer'),($3,'customer') RETURNING id`, [randomUUID(), randomUUID(), randomUUID()]);
   const [adminId, aliceId, bobId] = users.rows.map(row => row.id as string);

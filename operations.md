@@ -54,3 +54,31 @@ Start the separate worker with `npm run worker`. It polls every 500 ms when idle
 4. Read the original receipt and reconcile balances. Replaying the payment with a fresh key would create a new payment intent.
 
 For an isolated failure exercise, run `npm test -- -t "receipt recovery"` with TEST_DATABASE_URL configured. The tests disconnect a worker at two commit boundaries, advance the lease in the test database, simulate a failed insert, and check recovery. The tests also hold a row lock while another worker processes a different event.
+
+## Identity and mail
+
+Upgrade through migration 010 first. Stop the old API before applying 011 as the owner
+because it retires direct runtime access to start_session. Run npm install, build and restart.
+In the local demo, npm run demo:web applies missing 010 and 011 and provisions a dedicated
+funding identity without login credentials. Existing accounts keep their balances.
+
+Keep DEMO_MODE=true strictly on a private local machine. Anyone who can read the latest
+.local-mail.txt can use that code. This simulates mailbox access. For actual mail set
+DEMO_MODE=false, RESEND_API_KEY and MAIL_FROM (verified sender) in the environment.
+The API uses the [Resend send endpoint](https://resend.com/docs/api-reference/emails/send-email).
+Non-demo wallets start at zero. Without mail configuration requests return 503.
+No live provider delivery has been tested.
+
+A 202 means the request was accepted. Ineligible requests receive the same response.
+Delivery runs in process. A crash or provider failure can lose mail. Check for
+"Identity mail delivery failed" and request a replacement code. The previous code expires
+immediately upon replacement. Expired rows are removed on subsequent requests.
+The Fastify limiter bounds per-IP requests per process each minute (5 sends, 12 confirmations
+per flow, 15 logins). Review shared limits, trusted proxy configuration, TLS and durable
+delivery before public deployment.
+
+For rollback stop the new API, restore EXECUTE on ledger.start_session(uuid,bytea) to
+ledger_runtime as owner, and deploy the previous API and UI together. Keep the new tables
+and all posted journals. Revoke that grant before re-enabling the new API.
+Review pending. Trace simultaneous confirmations through src/identity.ts and db/011_identity.sql
+and check that the losing request never creates a second posting.

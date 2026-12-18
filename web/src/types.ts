@@ -1,4 +1,4 @@
-export type User = { id: string; role: 'customer' | 'admin'; username: string };
+export type User = { id: string; role: 'customer' | 'admin'; username: string; email?: string; displayName?: string; verifiedAt?: string };
 export type Account = { id: string; status: 'active' | 'suspended'; balanceCents: string; currency: string; ownerName: string };
 export type Operation = {
   id: string; type: 'deposit' | 'transfer' | 'reversal'; status: 'posted' | 'rejected';

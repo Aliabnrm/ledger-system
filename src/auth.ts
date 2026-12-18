@@ -11,7 +11,7 @@ export function passwordHash(password: string, salt: Buffer): Promise<Buffer> {
   });
 }
 
-function digest(token: string) {
+export function digest(token: string) {
   return createHash('sha256').update(token).digest();
 }
 
@@ -21,30 +21,8 @@ function bearer(request: FastifyRequest) {
 
 export function installAuth(app: FastifyInstance, pool: Pool, demoUsers: DemoUser[]) {
   const identities = new Map(demoUsers.map(user => [user.token, user.id]));
-  const dummySalt = randomBytes(16);
   app.decorateRequest('actorId', '');
   app.addHook('onRequest', async (_, reply) => { reply.header('Cache-Control', 'no-store'); });
-
-  app.post<{ Body: { username: string; password: string } }>('/sessions', {
-    schema: { body: {
-      type: 'object', required: ['username', 'password'], additionalProperties: false,
-      properties: {
-        username: { type: 'string', pattern: '^[a-z0-9_]{1,64}$' },
-        password: { type: 'string', minLength: 1, maxLength: 256 },
-      },
-    } },
-  }, async (request, reply) => {
-    const { username, password } = request.body;
-    const { rows: [user] } = await pool.query('SELECT * FROM ledger.lookup_login($1)', [username]);
-    const candidate = await passwordHash(password, user?.salt ?? dummySalt);
-    if (!user || !timingSafeEqual(candidate, user.password_hash)) {
-      return reply.code(401).send({ error: 'invalid_credentials' });
-    }
-    const token = randomBytes(32).toString('base64url');
-    const { rows: [session] } = await pool.query('SELECT ledger.start_session($1,$2) AS expiry',
-      [user.user_id, digest(token)]);
-    return reply.code(201).send({ token, expiresAt: session.expiry });
-  });
 
   app.delete('/sessions/current', async (request, reply) => {
     const token = bearer(request);
@@ -67,4 +45,30 @@ export function installAuth(app: FastifyInstance, pool: Pool, demoUsers: DemoUse
     return row.user;
   });
   return authenticate;
+}
+
+export function installLogin(app: FastifyInstance, pool: Pool) {
+  const dummySalt = randomBytes(16);
+  app.post<{ Body: { username: string; password: string } }>('/sessions', {
+    config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+    schema: { body: {
+      type: 'object', required: ['username', 'password'], additionalProperties: false,
+      properties: {
+        username: { type: 'string', pattern: '^[a-z0-9_]{1,64}$' },
+        password: { type: 'string', minLength: 1, maxLength: 256 },
+      },
+    } },
+  }, async (request, reply) => {
+    const { username, password } = request.body;
+    const { rows: [user] } = await pool.query('SELECT * FROM ledger.lookup_login($1)', [username]);
+    const candidate = await passwordHash(password, user?.salt ?? dummySalt);
+    if (!user || !timingSafeEqual(candidate, user.password_hash)) {
+      return reply.code(401).send({ error: 'invalid_credentials' });
+    }
+    const token = randomBytes(32).toString('base64url');
+    const { rows: [session] } = await pool.query('SELECT ledger.checked_session($1,$2,$3) AS expiry',
+      [user.user_id, digest(token), user.salt]);
+    if (!session.expiry) return reply.code(401).send({ error: 'invalid_credentials' });
+    return reply.code(201).send({ token, expiresAt: session.expiry });
+  });
 }

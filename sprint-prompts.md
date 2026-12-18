@@ -55,3 +55,12 @@ Design a responsive, accessible transfer and investigation flow for both roles. 
 - [node-postgres transactions](https://github.com/brianc/node-postgres/blob/master/docs/pages/features/transactions.mdx) explains why all statements in one transaction use one client.
 - [River job claiming SQL](https://github.com/riverqueue/river/blob/8c5872cab9e69f7832eac75f58e87ec551a51cd6/riverdriver/riverpgxv5/internal/dbsqlc/river_job.sql#L203-L240) shows ordered selection with SKIP LOCKED. The ledger needs its own event identity and recovery rules.
 - [PostgreSQL locking clauses](https://www.postgresql.org/docs/17/sql-select.html#SQL-FOR-UPDATE-SHARE) explain why skipping locked rows fits a work queue and cannot provide a complete financial snapshot.
+
+## Sprint 8 · Customer onboarding
+
+Help a new visitor reach a funded simulation wallet without developer-created credentials.
+Follow the shared prompt. Verify mailbox control before collecting a username and password.
+Provide private profile editing and password recovery. Use OWASP recovery guidance, preserve
+existing identities and keep registration customer-only. Test replay, expiry, concurrent
+confirmation, session revocation and a real browser journey. Never expose secrets in responses
+or logs. Document demo delivery, real delivery configuration and rollback.

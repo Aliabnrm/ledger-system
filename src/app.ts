@@ -1,5 +1,8 @@
+import rateLimit from '@fastify/rate-limit';
+import { installIdentity } from './identity.js';
+import type { Enrollment } from './mail.js';
 import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
-import { installAuth, type DemoUser } from './auth.js';
+import { installAuth, installLogin, type DemoUser } from './auth.js';
 import type { Pool } from 'pg';
 import { databaseCode, paymentStatus, postPayment as executePayment, validPaymentKey } from './payment.js';
 
@@ -13,7 +16,7 @@ declare module 'fastify' {
   }
 }
 
-export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
+export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enrollment: Enrollment = {}) {
   const app = Fastify({
     logger,
     bodyLimit: 10240,
@@ -28,6 +31,7 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
 
   app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
     if (databaseCode(error) === '42501') return reply.code(403).send({ error: 'forbidden' });
+    if (error.statusCode === 429) return reply.code(429).send({ error: 'rate_limited' });
     if (error.statusCode && error.statusCode < 500) {
       return reply.code(error.statusCode).send({ error: 'invalid_request' });
     }
@@ -264,5 +268,10 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
       'Payment completed');
     return reply.code(paymentStatus(result.payment)).send({ id, outcome, rejectionCode });
   }
+  app.register(async scope => {
+    await scope.register(rateLimit, { global: false });
+    installLogin(scope, pool);
+    installIdentity(scope, pool, enrollment, authenticate);
+  });
   return app;
 }

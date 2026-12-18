@@ -10,15 +10,19 @@ let existing: Record<string, Credentials> | undefined;
 try { existing = JSON.parse(await readFile(file, 'utf8')); } catch (error) {
   if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
 }
-if (existing) {
-  console.log('Existing web demo credentials are in .demo-web.json. Account balances retain your earlier activity.');
-  for (const [role, account] of Object.entries(existing)) console.log(role, account);
-} else {
-  const owner = new pg.Client({ connectionString: process.env.DEMO_ADMIN_DATABASE_URL });
-  await owner.connect();
-  try {
-    const installation = (await owner.query("SELECT to_regprocedure('ledger.user_profile(uuid)') AS installed")).rows[0].installed;
-    if (!installation) await owner.query(await readFile(new URL('../db/010_web.sql', import.meta.url), 'utf8'));
+const owner = new pg.Client({ connectionString: process.env.DEMO_ADMIN_DATABASE_URL });
+await owner.connect();
+try {
+  const installation = (await owner.query("SELECT to_regprocedure('ledger.user_profile(uuid)') AS installed")).rows[0].installed;
+  if (!installation) await owner.query(await readFile(new URL('../db/010_web.sql', import.meta.url), 'utf8'));
+  if (!(await owner.query("SELECT to_regclass('ledger.customer_profiles') AS profiles")).rows[0].profiles) {
+    await owner.query(await readFile(new URL('../db/011_identity.sql', import.meta.url), 'utf8'));
+  }
+  await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin') ON CONFLICT DO NOTHING");
+  if (existing) {
+    console.log('Existing web demo credentials are in .demo-web.json. Account balances retain your earlier activity.');
+    for (const [role, account] of Object.entries(existing)) console.log(role, account);
+  } else {
     await owner.query('BEGIN');
     const suffix = randomBytes(3).toString('hex');
     const credentials: Record<string, Credentials> = {};
@@ -41,8 +45,8 @@ if (existing) {
     console.log('Web demo ready. Open http://127.0.0.1:3000/ui/ after starting the server.');
     console.log('Alice starts with $100. Bob starts with $0. Local credentials are saved in .demo-web.json.');
     for (const [name, account] of Object.entries(credentials)) console.log(name, account);
-  } catch (error) {
-    await owner.query('ROLLBACK');
-    throw error;
-  } finally { await owner.end(); }
-}
+  }
+} catch (error) {
+  await owner.query('ROLLBACK');
+  throw error;
+} finally { await owner.end(); }

@@ -1,3 +1,4 @@
+import { emailDelivery } from './mail.js';
 import pg from 'pg';
 import { installWeb } from './web.js';
 import { buildApp } from './app.js';
@@ -13,7 +14,7 @@ if (process.env.DEMO_MODE === 'true' && process.env.DEMO_USERS_BASE64) {
   }
 }
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, application_name: 'ledger-api', connectionTimeoutMillis: 3000 });
-const app = buildApp(pool, users);
+const app = buildApp(pool, users, true, { deliver: emailDelivery(process.env), sandbox: process.env.DEMO_MODE === 'true' });
 await installWeb(app);
 pool.on('error', () => app.log.error('Idle PostgreSQL connection failed'));
 let checking = false;

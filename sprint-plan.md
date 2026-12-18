@@ -109,3 +109,11 @@ Keep one Fastify application with separate identity, account, payment, ledger an
 **Every sprint closes with** a working demo, passing relevant tests and type checks, updated API examples, and a short record of the decision, trade-off and failure case. For each exercise, predict the outcome before running it, inspect what PostgreSQL committed, and explain any difference.
 
 **Scope decisions** — Model concurrent withdrawals as competing outgoing internal transfers. A separate cash withdrawal product would need its own cash accounting rules. USD, full reversals and simulated funding cover the planned release. Partial refunds, FX, external payment rails, real custody and microservices are outside this release.
+
+## Sprint 8 · Self-service customers
+
+- POST /registrations and /password-resets with email. Return 202 for valid addresses regardless of membership.
+- POST /registrations/confirm with code, username and password. Create one customer and wallet atomically. Demo mode adds a single $100 ledger deposit.
+- POST /password-resets/confirm with code and password. Revoke prior sessions. Expired, reused or wrong-purpose codes fail.
+- GET /sessions/current shows private profile. PATCH /profile changes only displayName.
+- Acceptance requires a browser signup, profile edit and reset, a simultaneous signup race with one deposit, and existing payment tests passing.

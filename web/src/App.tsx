@@ -1,6 +1,7 @@
+import { Login, Profile } from './Identity';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, message, request } from './api';
-import { AccountCards, Empty, History, Login, Modal, OperationDetail, PaymentForm } from './components';
+import { AccountCards, Empty, History, Modal, OperationDetail, PaymentForm } from './components';
 import { Admin } from './Admin';
 import { money, shortId } from './money';
 import type { Account, Detail, Intent, User } from './types';
@@ -28,6 +29,7 @@ export default function App() {
   const [review, setReview] = useState<Intent | null>(null);
   const [pending, setPending] = useState<Intent | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const [loading, setLoading] = useState(Boolean(token));
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -73,7 +75,7 @@ export default function App() {
       if (!(error instanceof ApiError && error.status === 401)) { setError(message(error)); setBusy(false); return; }
     }
     sessionStorage.removeItem('ledger.token');
-    setToken(null); setUser(null); setAccounts([]); setPending(null); setPage('overview');
+    setShowProfile(false); setToken(null); setUser(null); setAccounts([]); setPending(null); setPage('overview');
     setDetailId(null); setReview(null); setAction(null); setBusy(false); setError(''); setNotice('');
   }
   async function execute(intent: Intent) {
@@ -140,12 +142,13 @@ export default function App() {
             onClick={() => { setPage(id); setError(''); }}><span aria-hidden="true">{icon}</span>{label}</button>)}
       </nav>
       <div className="sidebar-bottom"><div className="simulation"><span className="dot" />Simulation workspace<p>USD · Local environment</p></div>
-        <div className="profile"><span className="avatar">{user.username[0].toUpperCase()}</span><div><strong>{user.username}</strong><span>{admin ? 'Administrator' : 'Customer'}</span></div></div>
+        <div className="profile"><span className="avatar">{user.username[0].toUpperCase()}</span><div><strong>{user.displayName ?? user.username}</strong><span>{admin ? 'Administrator' : 'Customer'}</span></div></div>
         <button className="text-button logout" onClick={() => void logout()} disabled={busy}>Sign out</button>
       </div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><span>{admin ? 'Administration' : 'Personal workspace'}</span><span className="topbar-user">{user.username}<span className="avatar small-avatar">{user.username[0].toUpperCase()}</span><button className="text-button mobile-signout" disabled={busy} onClick={() => void logout()}>Sign out</button></span></header>
+      <header className="topbar"><span>{admin ? 'Administration' : 'Personal workspace'}</span><span className="topbar-user">
+        {user.email ? <button className="text-button" onClick={() => setShowProfile(true)}>My profile</button> : user.username}<span className="avatar small-avatar">{user.username[0].toUpperCase()}</span><button className="text-button mobile-signout" disabled={busy} onClick={() => void logout()}>Sign out</button></span></header>
       <main id="main" className="main-content" tabIndex={-1}>
         <div className="page-heading"><div><p className="eyebrow">{admin ? 'FINANCIAL OPERATIONS' : 'YOUR ACCOUNTS'}</p><h1>{title}</h1>
           <p className="muted">{admin ? 'Manage access and follow each financial record.' : 'Your balances and payment activity, in one place.'}</p></div>
@@ -194,6 +197,8 @@ export default function App() {
         <button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save status'}</button>
       </form> : <PaymentForm accounts={accounts} kind={action} source={selected} original={original} onReview={setReview} />}
     </Modal>}
+    {showProfile && <Profile token={token} user={user} close={() => setShowProfile(false)}
+      saved={updated => { setUser(updated); setShowProfile(false); setNotice('Profile saved.'); }} />}
     {review && <Modal title="Review payment" close={() => setReview(null)}>
       <div className="stack"><p className="review-amount">{review.description}</p>
         {review.body.sourceAccountId && <><span className="muted small">From</span><code className="break">{review.body.sourceAccountId}</code></>}
