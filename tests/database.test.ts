@@ -1,3 +1,4 @@
+import { processReceipt } from '../src/receipts.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -81,7 +82,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -848,3 +849,103 @@ test('generated deposits, transfers and reversals agree with an independent bala
     }
   }), { numRuns: 30, seed, path });
 }, 15000);
+
+describe('receipt recovery', () => {
+  let pool: pg.Pool;
+  beforeEach(async () => {
+    // Other tests share this disposable database. Make only this case's new events eligible.
+    await owner.query("UPDATE ledger.receipt_outbox SET available_at='infinity' WHERE completed_at IS NULL");
+    pool = new pg.Pool({ connectionString: databaseUrl.href, options: '-c role=ledger_runtime' });
+  });
+  afterEach(async () => { await pool.end(); });
+
+  async function expire(eventId: string) {
+    await owner.query('UPDATE ledger.receipt_outbox SET available_at=now() WHERE event_id=$1', [eventId]);
+  }
+
+  test('rollback and rejection create no jobs, replaying a payment queues one receipt', async () => {
+    const tx = await client(true);
+    await tx.query('BEGIN');
+    const cancelled = await transfer('3000', randomUUID(), tx);
+    await tx.query('ROLLBACK');
+    const denied = await transfer('10001');
+    const key = randomUUID();
+    const payment = await transfer('3000', key);
+    expect(await transfer('3000', key)).toEqual(payment);
+    const ids = [cancelled.id, denied.id, payment.id];
+    const events = await owner.query('SELECT operation_id FROM ledger.receipt_outbox WHERE operation_id=ANY($1)', [ids]);
+    expect(events.rows).toEqual([{ operation_id: payment.id }]);
+    expect((await processReceipt(pool))?.outcome).toBe('completed');
+    expect(await processReceipt(pool)).toBeNull();
+    expect(await balances(a, b)).toEqual(['7000', '3000']);
+  });
+
+  test.each([false, true])('worker disconnects before acknowledgement (saved = %s), retry leaves one receipt', async saved => {
+    const payment = await transfer();
+    const worker = new Client({ connectionString: databaseUrl.href, options: '-c role=ledger_runtime' });
+    await worker.connect();
+    const { rows: [job] } = await worker.query('SELECT * FROM ledger.claim_receipt()');
+    const ids = [job.event_id, job.claim_id];
+    if (saved) await worker.query('SELECT ledger.issue_receipt($1,$2)', ids);
+    await worker.end();
+    const snapshot = async () => (await owner.query(
+      'SELECT event_id, issued_at::text FROM ledger.receipts WHERE event_id=$1', [job.event_id])).rows;
+    const before = await snapshot();
+    expect(before).toHaveLength(saved ? 1 : 0);
+    expect(await processReceipt(pool)).toBeNull();
+    await expire(job.event_id);
+    expect(await processReceipt(pool)).toMatchObject({ outcome: 'completed', attempt: 2 });
+    expect((await pool.query('SELECT ledger.finish_receipt($1,$2,NULL) AS ok', ids)).rows[0].ok).toBe(false);
+    const after = await snapshot();
+    expect(after).toHaveLength(1);
+    if (saved) expect(after).toEqual(before);
+    expect(await balances(a, b)).toEqual(['7000', '3000']);
+    const entries = await owner.query(`SELECT e.side, e.amount_cents FROM ledger.journals j
+      JOIN ledger.entries e ON e.journal_id=j.id WHERE j.operation_id=$1 ORDER BY e.side`, [payment.id]);
+    expect(entries.rows).toEqual([{ side: 'credit', amount_cents: '3000' }, { side: 'debit', amount_cents: '3000' }]);
+  });
+
+  test('workers skip locked rows and admin can recover a failed receipt without repeating a payment', async () => {
+    const first = await transfer();
+    const second = await transfer();
+    const lock = await client(true);
+    await lock.query('BEGIN');
+    const job = (await lock.query('SELECT * FROM ledger.claim_receipt()')).rows[0];
+    const other = await processReceipt(pool);
+    expect(other?.outcome).toBe('completed');
+    expect(other?.eventId).not.toBe(job.event_id);
+    await lock.query('ROLLBACK');
+    const api = buildApp(pool, [{ token: 'alice', id: alice }, { token: 'admin', id: admin }], false);
+    const adminHeaders = { authorization: 'Bearer admin' };
+    const customer = { authorization: 'Bearer alice' };
+    try {
+      await owner.query(`CREATE FUNCTION ledger.simulate_disk_error() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'test write failure'; END $$;
+        CREATE TRIGGER simulate_failure BEFORE INSERT ON ledger.receipts FOR EACH ROW
+          EXECUTE FUNCTION ledger.simulate_disk_error()`);
+      try {
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          expect(await processReceipt(pool)).toMatchObject({ outcome: 'error', attempt });
+          expect(await processReceipt(pool)).toBeNull();
+          await expire(job.event_id);
+        }
+      } finally {
+        await owner.query('DROP TRIGGER simulate_failure ON ledger.receipts; DROP FUNCTION ledger.simulate_disk_error()');
+      }
+      const url = '/admin/receipts/failed';
+      expect((await api.inject({ url, headers: customer })).statusCode).toBe(403);
+      const failed = (await api.inject({ url, headers: adminHeaders })).json().events;
+      expect(failed).toMatchObject([{ operationId: first.id, attempts: 5, lastError: 'receipt_write_failed' }]);
+      const retry = '/admin/receipts/' + job.event_id + '/retry';
+      expect((await api.inject({ method: 'POST', url: retry, headers: customer })).statusCode).toBe(403);
+      expect((await api.inject({ method: 'POST', url: retry, headers: adminHeaders })).statusCode).toBe(202);
+      expect((await api.inject({ method: 'POST', url: retry, headers: adminHeaders })).statusCode).toBe(404);
+      expect((await processReceipt(pool))?.outcome).toBe('completed');
+      for (const id of [first.id, second.id]) {
+        const receipt = await api.inject({ url: '/operations/' + id + '/receipt', headers: customer });
+        expect(receipt.json()).toMatchObject({ operationId: id, amountCents: '3000' });
+      }
+      expect(await balances(a, b)).toEqual(['4000', '6000']);
+    } finally { await api.close(); }
+  });
+});

@@ -43,3 +43,14 @@ Measured on an Apple M2 with PostgreSQL 17.11, ten HTTP clients and 30 seconds p
 | Shared source account | 2,182 | 5.39 ms | 9 | 0 |
 
 The backup restored 219,070 posted transfers with zero discrepancies. Use p95 below 15 ms as a provisional local regression target for both workloads under the same conditions. This is a short baseline. Run the five-minute profile before relying on it for sustained performance.
+
+## Receipt delivery
+
+Start the separate worker with `npm run worker`. It polls every 500 ms when idle. Stop it with Control-C. A payment and its outbox event commit together. While the worker is offline, payments can continue and unprocessed jobs accumulate.
+
+1. Inspect a receipt by operation ID. For a missing receipt, confirm that the operation posted after migration 009 and that a worker is running. A 404 can also indicate insufficient access.
+2. Check worker logs by event ID. An interrupted claim becomes eligible again after 30 seconds. Explicit write failures on the first four attempts wait 1, 2, 4 and 8 seconds. A write error on attempt five or later parks the event. Database outages and interrupted claims recover through lease expiry.
+3. Inspect GET /admin/receipts/failed, resolve the underlying error, then POST /admin/receipts/{eventId}/retry. Requeue records an audit event and retains the original receipt ID. A duplicate retry receives 404 once the event leaves the failed state.
+4. Read the original receipt and reconcile balances. Replaying the payment with a fresh key would create a new payment intent.
+
+For an isolated failure exercise, run `npm test -- -t "receipt recovery"` with TEST_DATABASE_URL configured. The tests disconnect a worker at two commit boundaries, advance the lease in the test database, simulate a failed insert, and check recovery. The tests also hold a row lock while another worker processes a different event.

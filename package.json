@@ -17,7 +17,9 @@
     "demo:funding": "node --env-file=.env --import tsx scripts/demo-auth.ts funding",
     "demo:history": "node --env-file=.env --import tsx scripts/demo-auth.ts history",
     "verify:release": "tsx scripts/verify-release.ts",
-    "demo:recovery": "node --env-file=.env --import tsx scripts/demo-auth.ts recovery"
+    "demo:recovery": "node --env-file=.env --import tsx scripts/demo-auth.ts recovery",
+    "worker": "node --env-file=.env --import tsx src/worker.ts",
+    "demo:receipts": "node --env-file=.env --import tsx scripts/demo-auth.ts receipts"
   },
   "devDependencies": {
     "@rolldown/binding-darwin-arm64": "^1.5.1",

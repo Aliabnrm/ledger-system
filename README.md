@@ -2,6 +2,20 @@
 
 This learning project contains a PostgreSQL ledger and a Fastify API for opening accounts, reading balances, and transferring money. The API accepts password sessions and listens on 127.0.0.1. Explicit demo mode also supports Alice’s original demo token. Administrators can fund accounts and change their status.
 
+[Engineering prompts for all seven sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+
+## Sprint 6 · Receipt delivery
+
+In the prepared Desktop demo, run `npm run demo:db:start` and `npm run demo:receipts`. This upgrades the local schema, creates fresh demo users, funds Alice with $100 and sends Bob $30 twice under one key. The walkthrough processes queued receipts and checks that both people see the same transfer receipt. It retains these simulated records. The funding deposit has its own receipt.
+
+For an existing Sprint 5 installation apply db/009_receipts.sql as the migration owner. Fresh setup includes the migration. Run `npm start` and `npm run worker` in separate terminals. The walkthrough runs the same delivery function itself. See [receipt operations](operations.md#receipt-delivery) for failure recovery.
+
+| Endpoint | Expected behavior |
+|---|---|
+| GET /operations/{id}/receipt | Participants and administrators receive the stored receipt. A private, unavailable or unknown receipt returns 404. |
+| GET /admin/receipts/failed | Administrators can inspect the latest 100 failed jobs, including the operation ID and attempts. |
+| POST /admin/receipts/{eventId}/retry | An administrator can requeue a failed job once per failure. Returns 202 or 404 if ineligible. |
+
 ## Sprints 4 and 5 · Payment recovery and reconciliation
 
 Run `npm run demo:db:start` and `npm run demo:recovery` with the local demo configured. The walkthrough applies the operations migration and opens temporary accounts. It drops a response after the database commits, retries with the same key and checks the balances and audit trail.

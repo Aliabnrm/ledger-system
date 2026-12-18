@@ -27,7 +27,7 @@ try {
   ownerUrl.pathname = `/${database}`;
   demo = new Client({ connectionString: ownerUrl.toString() });
   await demo.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts']) {
     await demo.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   const users = await demo.query(`INSERT INTO ledger.users(identity_subject,role)

@@ -27,6 +27,7 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
   const uuidSchema = { type: 'string', format: 'uuid' };
 
   app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
+    if (databaseCode(error) === '42501') return reply.code(403).send({ error: 'forbidden' });
     if (error.statusCode && error.statusCode < 500) {
       return reply.code(error.statusCode).send({ error: 'invalid_request' });
     }
@@ -140,6 +141,28 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
   );
 
   const idParams = { type: 'object', required: ['id'], properties: { id: uuidSchema } };
+  app.get<{ Params: { id: string } }>('/operations/:id/receipt', {
+    onRequest: authenticate, schema: { params: idParams },
+  }, async (request, reply) => {
+    const { rows: [row] } = await pool.query('SELECT ledger.read_receipt($1,$2) AS receipt',
+      [request.actorId, request.params.id]);
+    return row.receipt ?? reply.code(404).send({ error: 'receipt_not_found' });
+  });
+
+  app.get('/admin/receipts/failed', { onRequest: authenticate }, async request => {
+    const { rows: [row] } = await pool.query('SELECT ledger.failed_receipts($1) AS events', [request.actorId]);
+    return row;
+  });
+
+  app.post<{ Params: { id: string } }>('/admin/receipts/:id/retry', {
+    onRequest: authenticate, schema: { params: idParams },
+  }, async (request, reply) => {
+    const { rows: [row] } = await pool.query('SELECT ledger.retry_receipt($1,$2) AS queued',
+      [request.actorId, request.params.id]);
+    if (!row.queued) return reply.code(404).send({ error: 'failed_event_not_found' });
+    return reply.code(202).send(row);
+  });
+
   const cents = { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})$' };
   app.get<{ Params: { id: string }; Querystring: Record<string, string> }>('/accounts/:id/operations', {
     onRequest: authenticate,

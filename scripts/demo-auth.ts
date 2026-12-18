@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { passwordHash } from '../src/auth.js';
+import { processReceipt } from '../src/receipts.js';
 import { buildApp } from '../src/app.js';
 
 if (process.env.DEMO_MODE !== 'true' || !process.env.DEMO_ADMIN_DATABASE_URL || !process.env.DATABASE_URL) {
@@ -31,11 +32,14 @@ try {
   if (!installed.rows[0].sessions) {
     await owner.query(await readFile(new URL('../db/006_sessions.sql', import.meta.url), 'utf8'));
   }
-  if (scenario === 'history' || scenario === 'recovery') {
+  if (scenario === 'history' || scenario === 'recovery' || scenario === 'receipts') {
     await owner.query(await readFile(new URL('../db/007_history.sql', import.meta.url), 'utf8'));
   }
   if (scenario === 'recovery') {
     await owner.query(await readFile(new URL('../db/008_operations.sql', import.meta.url), 'utf8'));
+  }
+  if (scenario === 'receipts') {
+    await owner.query(await readFile(new URL('../db/009_receipts.sql', import.meta.url), 'utf8'));
   }
   await owner.query('BEGIN');
   for (const name of ['alice', 'bob', 'admin']) {
@@ -72,7 +76,36 @@ try {
       { username: name + '_' + run, password: passwords.get(name) });
     return result.token as string;
   }
-  if (scenario === 'recovery') {
+  if (scenario === 'receipts') {
+    const alice = await login('alice');
+    const bob = await login('bob');
+    const admin = await login('admin');
+    const source = (await call('POST', '/accounts', 201, alice, {})).id;
+    const destination = (await call('POST', '/accounts', 201, bob, {})).id;
+    console.log('1. Fund Alice and send Bob $30. Retry the same payment.');
+    await call('POST', '/deposits', 201, admin, { destinationAccountId: source, amountCents: '10000', currency: 'USD' }, 'fund');
+    const payment = { sourceAccountId: source, destinationAccountId: destination, amountCents: '3000', currency: 'USD' };
+    const posted = await call('POST', '/transfers', 201, alice, payment, 'one-payment');
+    assert.deepEqual(await call('POST', '/transfers', 201, alice, payment, 'one-payment'), posted);
+    console.log('2. The payment committed. Process pending receipt jobs.');
+    const path = '/operations/' + posted.id + '/receipt';
+    const deadline = Date.now() + 35000;
+    while (Date.now() < deadline) {
+      const { rows } = await owner.query(`SELECT 1 FROM ledger.receipts JOIN ledger.receipt_outbox USING(event_id)
+        WHERE operation_id=$1`, [posted.id]);
+      if (rows.length) break;
+      const result = await processReceipt(pool);
+      if (!result) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const receipt = await call('GET', path, 200, alice);
+    const recipient = await call('GET', path, 200, bob);
+    assert.equal(receipt.receiptId, recipient.receiptId);
+    assert.equal(receipt.amountCents, '3000');
+    console.log('3. Both users see the same receipt', receipt.receiptId);
+    assert.equal((await call('GET', '/accounts/' + source, 200, alice)).balanceCents, '7000');
+    assert.equal((await call('GET', '/accounts/' + destination, 200, bob)).balanceCents, '3000');
+    console.log('One transfer receipt. Alice has $70 and Bob has $30.');
+  } else if (scenario === 'recovery') {
     const alice = await login('alice');
     const bob = await login('bob');
     const admin = await login('admin');

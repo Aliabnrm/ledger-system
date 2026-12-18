@@ -73,12 +73,14 @@ Use system-design.md for the schema and ADR-01 through ADR-05. This plan orders 
 
 **Review** — Run `npm run demo:recovery` to observe a lost response after commit and inspect the recovered operation. The release verifier also tests a backup restore.
 
-## Sprint 6 · Asynchronous reliability
+## Sprint 6 · Asynchronous reliability · Implemented
 
-- [ ] Use a simulated receipt as the first background task. Write an outbox row in the same transaction as a successful posting. A worker claims pending events and saves a receipt with a unique event ID. Record ADR-08 for retries and when to introduce a broker.
-- [ ] Simulate worker termination before processing and after saving a receipt but before acknowledgement. Retry delivery and inspect failed events.
+- [x] Use a simulated receipt as the first background task. Write an outbox row in the same transaction as a successful posting. A worker claims pending events and saves a receipt with a unique event ID. Record ADR-08 for retries and when to introduce a broker.
+- [x] Simulate worker termination before processing and after saving a receipt but before acknowledgement. Retry delivery and inspect failed events.
 
 **Pass** — A rolled-back transfer produces zero receipt events. A committed transfer produces one stored receipt after recovery, including duplicate delivery. Worker retries produce zero extra financial entries.
+
+**Review** — Run `npm run demo:receipts` and the receipt recovery tests. Engineering review is pending. See [the sprint prompts](sprint-prompts.md).
 
 ## Sprint 7 · Optional web interface and design system
 

@@ -105,3 +105,13 @@ A customer may open accounts, list and read their own accounts, and spend from a
 ## ADR-07 · Retry explicit transaction aborts
 
 Retry PostgreSQL serialization failures and deadlocks up to twice after releasing the connection. Use the original actor, key and payment details with a short delay and jitter. These errors guarantee the transaction aborted. If a connection fails after a payment is attempted, return an uncertain outcome and let the client replay its request. The unique key and committed outcome make the replay safe even after a lost HTTP response.
+
+## ADR-08 · Transactional outbox for simulated receipts
+
+A payment must remain usable while receipt delivery is down. Synchronous issuance would add receipt failures to the payment path. Enqueuing after commit would risk losing the event if the server stopped between those two writes. The posting transaction therefore creates one outbox row per newly posted operation. The migration starts with new postings and leaves historical operations alone.
+
+The worker atomically claims one available row with an ordered SKIP LOCKED query, following the [River claim pattern](https://github.com/riverqueue/river/blob/8c5872cab9e69f7832eac75f58e87ec551a51cd6/riverdriver/riverpgxv5/internal/dbsqlc/river_job.sql#L203-L240). The claim expires after 30 seconds. Each claim gets a fresh token so a delayed worker cannot complete a newer attempt. The receipt records issuance time and the stable event ID. Its amount and currency come from the immutable operation. Receipt storage and acknowledgement commit separately. Redelivery encounters a unique event ID and retains the original receipt.
+
+Use one job per worker at a time. Add workers only when queue age and database capacity justify it. Consider a broker if multiple independent consumers need distribution or measured polling overhead becomes material. External email delivery would need provider-side deduplication or another recovery strategy. Database uniqueness alone guarantees one stored receipt.
+
+The local worker uses the trusted runtime login and calls only receipt functions. A separately deployed worker should have a dedicated login restricted to claim, issue and finish. Migration rollback consists of stopping workers and disabling the queue trigger in a controlled migration. Preserve outbox and receipt rows for recovery and account for postings made while disabled.
