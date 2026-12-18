@@ -11,7 +11,28 @@ if (process.env.DEMO_MODE === 'true' && process.env.DEMO_USERS_BASE64) {
     throw new Error('Invalid demo identities');
   }
 }
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, application_name: 'ledger-api', connectionTimeoutMillis: 3000 });
 const app = buildApp(pool, users);
-app.addHook('onClose', async () => pool.end());
+pool.on('error', () => app.log.error('Idle PostgreSQL connection failed'));
+let checking = false;
+async function reconcile() {
+  if (checking) return;
+  checking = true;
+  try {
+    const { rows: [stats] } = await pool.query(`SELECT ledger.reconciliation_count() AS mismatches,
+      (SELECT count(*)::int FROM pg_stat_activity WHERE datname = current_database()
+        AND application_name = 'ledger-api' AND wait_event_type = 'Lock') AS waiting`);
+    const report = { mismatchCount: stats.mismatches, waitingForLocks: stats.waiting };
+    if (stats.mismatches) app.log.warn(report, 'Scheduled reconciliation found balance drift');
+    else app.log.info(report, 'Scheduled reconciliation complete');
+  } catch {
+    app.log.error('Scheduled reconciliation failed');
+  } finally {
+    checking = false;
+  }
+}
+const timer = setInterval(() => { void reconcile(); }, 60 * 60 * 1000).unref();
+app.addHook('onClose', async () => { clearInterval(timer); await pool.end(); });
 await app.listen({ host: '127.0.0.1', port: Number(process.env.PORT ?? 3000) });
+
+void reconcile();

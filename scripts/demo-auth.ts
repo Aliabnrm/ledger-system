@@ -11,6 +11,18 @@ if (process.env.DEMO_MODE !== 'true' || !process.env.DEMO_ADMIN_DATABASE_URL || 
 const owner = new pg.Client({ connectionString: process.env.DEMO_ADMIN_DATABASE_URL });
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const app = buildApp(pool, [], false);
+const scenario = process.argv[2];
+let committedOperationId: string | undefined;
+if (scenario === 'recovery') {
+  app.addHook('onSend', async (request, reply, body) => {
+    if (reply.statusCode === 201 && request.headers['idempotency-key'] === 'lost-response' && !committedOperationId) {
+      committedOperationId = JSON.parse(String(body)).id;
+      reply.hijack();
+      reply.raw.destroy();
+    }
+    return body;
+  });
+}
 const passwords = new Map<string, string>();
 const run = randomBytes(6).toString('hex');
 await owner.connect();
@@ -19,9 +31,11 @@ try {
   if (!installed.rows[0].sessions) {
     await owner.query(await readFile(new URL('../db/006_sessions.sql', import.meta.url), 'utf8'));
   }
-  const scenario = process.argv[2];
-  if (scenario === 'history') {
+  if (scenario === 'history' || scenario === 'recovery') {
     await owner.query(await readFile(new URL('../db/007_history.sql', import.meta.url), 'utf8'));
+  }
+  if (scenario === 'recovery') {
+    await owner.query(await readFile(new URL('../db/008_operations.sql', import.meta.url), 'utf8'));
   }
   await owner.query('BEGIN');
   for (const name of ['alice', 'bob', 'admin']) {
@@ -42,7 +56,13 @@ try {
     if (key) headers['idempotency-key'] = key;
     if (token) headers.authorization = 'Bearer ' + token;
     if (payload) headers['content-type'] = 'application/json';
-    const response = await fetch(base + path, { method, headers, body: JSON.stringify(payload) });
+    const responsePromise = fetch(base + path, { method, headers, body: JSON.stringify(payload) });
+    if (expected === 0) {
+      await assert.rejects(responsePromise);
+      console.log(method, path, '→ no HTTP response');
+      return;
+    }
+    const response = await responsePromise;
     console.log(method, path, '→', response.status);
     assert.equal(response.status, expected);
     if (response.status !== 204) return response.json();
@@ -52,7 +72,32 @@ try {
       { username: name + '_' + run, password: passwords.get(name) });
     return result.token as string;
   }
-  if (scenario === 'history') {
+  if (scenario === 'recovery') {
+    const alice = await login('alice');
+    const bob = await login('bob');
+    const admin = await login('admin');
+    const source = (await call('POST', '/accounts', 201, alice, {})).id;
+    const destination = (await call('POST', '/accounts', 201, bob, {})).id;
+    await call('POST', '/deposits', 201, admin, { destinationAccountId: source, amountCents: '10000', currency: 'USD' }, 'fund');
+    const transfer = { sourceAccountId: source, destinationAccountId: destination, amountCents: '3000', currency: 'USD' };
+
+    console.log('1. Send $30 and lose the HTTP response after PostgreSQL commits.');
+    await call('POST', '/transfers', 0, alice, transfer, 'lost-response');
+    console.log('2. Repeat the same request with the same key.');
+    const replay = await call('POST', '/transfers', 201, alice, transfer, 'lost-response');
+    assert.equal(replay.id, committedOperationId);
+    const sender = await call('GET', '/accounts/' + source, 200, alice);
+    const receiver = await call('GET', '/accounts/' + destination, 200, bob);
+    assert.equal(sender.balanceCents, '7000');
+    assert.equal(receiver.balanceCents, '3000');
+    console.log('One transfer posted. Alice has $70 and Bob has $30.');
+    console.log('3. Inspect the financial audit and compare the balances to the ledger.');
+    const audit = await call('GET', '/admin/audit?operationId=' + replay.id, 200, admin);
+    assert.equal(audit.events.length, 1);
+    const report = await call('GET', '/admin/reconciliation', 200, admin);
+    assert.equal(report.mismatchCount, 0);
+    console.log('One posting event. No balance differences.');
+  } else if (scenario === 'history') {
     const alice = await login('alice');
     const bob = await login('bob');
     const admin = await login('admin');

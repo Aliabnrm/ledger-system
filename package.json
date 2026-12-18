@@ -15,12 +15,15 @@
     "demo:accounts": "node --env-file=.env --import tsx scripts/demo-accounts.ts",
     "demo:auth": "node --env-file=.env --import tsx scripts/demo-auth.ts",
     "demo:funding": "node --env-file=.env --import tsx scripts/demo-auth.ts funding",
-    "demo:history": "node --env-file=.env --import tsx scripts/demo-auth.ts history"
+    "demo:history": "node --env-file=.env --import tsx scripts/demo-auth.ts history",
+    "verify:release": "tsx scripts/verify-release.ts",
+    "demo:recovery": "node --env-file=.env --import tsx scripts/demo-auth.ts recovery"
   },
   "devDependencies": {
     "@rolldown/binding-darwin-arm64": "^1.5.1",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.15.0",
+    "fast-check": "^5.0.1",
     "tsx": "^4.23.16",
     "typescript": "^5.9.0",
     "vitest": "^5.1.2"

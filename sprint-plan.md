@@ -54,22 +54,24 @@ Use system-design.md for the schema and ADR-01 through ADR-05. This plan orders 
 
 **Review** — Run `npm run demo:history` to inspect both journals and trigger a reversal with insufficient funds.
 
-## Sprint 4 · Reliability under failure
+## Sprint 4 · Reliability under failure · Implemented
 
-- [ ] Define the client recovery contract. Validate positive USD cents as decimal strings. Scope keys by actor across money routes. Same request replays its outcome, changed details return 409. Record ADR-07 for retryable database errors, backoff and unknown results.
-- [ ] Test concurrent HTTP requests with controlled database blocking. Inject a failure after the debit, interrupt a connection before commit and drop a response after commit. Verify results from a fresh connection.
-- [ ] Add unit tests for validation and error mapping. Generate sequences of deposits, transfers, rejections and reversals with fast-check. Compare every balance with an independent model and record failing seeds.
+- [x] Define the client recovery contract. Validate positive USD cents as decimal strings. Scope keys by actor across money routes. Same request replays its outcome, changed details return 409. Record ADR-07 for retryable database errors, backoff and unknown results.
+- [x] Test concurrent HTTP requests with controlled database blocking. Inject a failure after the debit, interrupt a connection before commit and drop a response after commit. Verify results from a fresh connection.
+- [x] Add unit tests for validation and error mapping. Generate sequences of deposits, transfers, rejections and reversals with fast-check. Compare every balance with an independent model and record failing seeds.
 
 **Pass** — Two distinct $80 requests from $100 produce one posting and $20 left. Concurrent identical requests produce one journal. A pre-commit abort leaves zero effects. A lost response followed by a retry returns the same ID. Each failing test can be reproduced.
 
-## Sprint 5 · Reconciliation and release
+## Sprint 5 · Reconciliation and release · Verified locally
 
-- [ ] Schedule the existing reconciliation query and expose administrator-only mismatch and audit inspection. Recompute balances in a consistent snapshot. Investigate mismatches before correcting them. Add a runbook for unknown results and drift.
-- [ ] Add request and operation IDs, structured logs, latency, lock waits, rejections, retries and mismatch counts. Exercise monitoring with a deliberate test failure.
-- [ ] Run a reproducible load test on independent accounts and one heavily used account. Proposed baseline is 10 concurrent clients for five minutes per workload. Record hardware, throughput, p95 latency and error counts. Set a latency target using measured results.
-- [ ] Run migrations against empty and existing databases. Verify clean setup, API examples, automated tests and a database restore followed by reconciliation.
+- [x] Schedule the existing reconciliation query and expose administrator-only mismatch and audit inspection. Recompute balances in a consistent snapshot. Investigate mismatches before correcting them. Add a runbook for unknown results and drift.
+- [x] Add request and operation IDs, structured logs, latency, lock waits, rejections, retries and mismatch counts. Exercise monitoring with a deliberate test failure.
+- [x] Run a reproducible load test on independent accounts and one heavily used account. Verified 10 concurrent clients for 30 seconds per workload. The five-minute profile is available for a sustained test. See operations.md for the environment, metrics and provisional latency target.
+- [x] Run migrations against empty and existing databases. Verify clean setup, API examples, automated tests and a database restore followed by reconciliation.
 
 **Pass** — One deliberately introduced one-cent discrepancy is detected and attributed to the correct account. Both load runs finish with zero unexplained financial differences, duplicate postings or partial journals. Report unexpected errors and resolve release blockers before tagging the API.
+
+**Review** — Run `npm run demo:recovery` to observe a lost response after commit and inspect the recovered operation. The release verifier also tests a backup restore.
 
 ## Sprint 6 · Asynchronous reliability
 

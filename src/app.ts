@@ -1,10 +1,10 @@
 import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
 import { installAuth, type DemoUser } from './auth.js';
 import type { Pool } from 'pg';
+import { databaseCode, paymentStatus, postPayment as executePayment, validPaymentKey } from './payment.js';
 
 
 type PaymentBody = { sourceAccountId?: string; destinationAccountId: string; amountCents: string; currency: 'USD' };
-type OperationResult = { id: string; outcome: 'posted' | 'rejected'; rejection_code: string | null };
 type AccountRow = { id: string; status: string; currency: string; balance_cents: string };
 
 declare module 'fastify' {
@@ -20,6 +20,10 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
   });
   const authenticate = installAuth(app, pool, users);
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('X-Request-Id', request.id);
+  });
+
   const uuidSchema = { type: 'string', format: 'uuid' };
 
   app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
@@ -105,6 +109,36 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
     },
   );
 
+  app.get('/admin/reconciliation', { onRequest: authenticate }, async (request, reply) => {
+    try {
+      const { rows: [row] } = await pool.query('SELECT ledger.reconciliation_report($1) AS report', [request.actorId]);
+      request.log.info({ mismatchCount: row.report.mismatchCount }, 'Balance reconciliation');
+      return row.report;
+    } catch (error) {
+      if (databaseCode(error) === '42501') return reply.code(403).send({ error: 'forbidden' });
+      throw error;
+    }
+  });
+
+  app.get<{ Querystring: { accountId?: string; operationId?: string; limit?: string } }>(
+    '/admin/audit', {
+      onRequest: authenticate,
+      schema: { querystring: { type: 'object', additionalProperties: false, properties: {
+        accountId: uuidSchema, operationId: uuidSchema, limit: { type: 'string', pattern: '^([1-9][0-9]?|100)$' },
+      } } },
+    }, async (request, reply) => {
+      const { accountId, operationId, limit = '50' } = request.query;
+      try {
+        const { rows: [row] } = await pool.query('SELECT ledger.audit_report($1,$2,$3,$4) AS events',
+          [request.actorId, accountId ?? null, operationId ?? null, limit]);
+        return { events: row.events };
+      } catch (error) {
+        if (databaseCode(error) === '42501') return reply.code(403).send({ error: 'forbidden' });
+        throw error;
+      }
+    },
+  );
+
   const idParams = { type: 'object', required: ['id'], properties: { id: uuidSchema } };
   const cents = { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})$' };
   app.get<{ Params: { id: string }; Querystring: Record<string, string> }>('/accounts/:id/operations', {
@@ -181,42 +215,31 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true) {
   ) {
     const { kind } = payment;
     const key = request.headers['idempotency-key'];
-    if (typeof key !== 'string' || key.trim() !== key || key.length < 1 || key.length > 200) {
+    if (!validPaymentKey(key)) {
       return reply.code(400).send({ error: 'invalid_idempotency_key' });
     }
     if (kind !== 'reversal' && BigInt(payment.amountCents) > 9223372036854775807n) {
       return reply.code(400).send({ error: 'invalid_amount' });
     }
-    const connection = await pool.connect().catch(error => {
-      request.log.error(error);
-      return null;
-    });
-    if (!connection) return reply.code(503).send({ error: 'database_unavailable' });
-    let committed = false;
-    try {
-      await connection.query('BEGIN ISOLATION LEVEL READ COMMITTED');
-      const query = await connection.query<{ result: OperationResult }>(
-        'SELECT ledger.post_operation($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result',
-        kind === 'reversal'
-          ? [request.actorId, key, kind, null, null, null, payment.originalId, payment.reason, 'USD']
-          : [request.actorId, key, kind, payment.sourceAccountId ?? null, payment.destinationAccountId,
-            payment.amountCents, null, null, payment.currency],
-      );
-      const result = query.rows[0].result;
-      await connection.query('COMMIT');
-      committed = true;
-      const status = result.outcome === 'posted' ? 201 : result.rejection_code === 'forbidden' ? 403 : 422;
-      return reply.code(status).send({ id: result.id, outcome: result.outcome, rejectionCode: result.rejection_code });
-    } catch (error) {
-      if (!committed) await connection.query('ROLLBACK').catch(() => {});
-      if (error instanceof Error && error.message === 'idempotency_conflict') {
-        return reply.code(409).send({ error: 'idempotency_conflict' });
-      }
-      request.log.error(error);
+    const started = performance.now();
+    let retries = 0;
+    const result = await executePayment(pool,
+      kind === 'reversal'
+        ? [request.actorId, key, kind, null, null, null, payment.originalId, payment.reason, 'USD']
+        : [request.actorId, key, kind, payment.sourceAccountId ?? null, payment.destinationAccountId,
+          payment.amountCents, null, null, payment.currency],
+      code => { retries++; request.log.warn({ kind, code, retries }, 'Retrying aborted payment'); });
+
+    if (result.error === 'idempotency_conflict') return reply.code(409).send({ error: result.error });
+    if (result.error === 'database_unavailable') return reply.code(503).send({ error: result.error });
+    if (result.error === 'payment_result_unknown') {
+      request.log.warn({ kind, code: result.code, retries }, 'Payment result uncertain');
       return reply.code(503).send({ error: `${kind}_result_unknown`, message: 'Retry the same request with the same idempotency key.' });
-    } finally {
-      connection.release();
     }
+    const { id, outcome, rejection_code: rejectionCode } = result.payment;
+    request.log.info({ kind, operationId: id, outcome, rejectionCode, retries, durationMs: performance.now() - started },
+      'Payment completed');
+    return reply.code(paymentStatus(result.payment)).send({ id, outcome, rejectionCode });
   }
   return app;
 }

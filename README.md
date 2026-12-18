@@ -2,6 +2,12 @@
 
 This learning project contains a PostgreSQL ledger and a Fastify API for opening accounts, reading balances, and transferring money. The API accepts password sessions and listens on 127.0.0.1. Explicit demo mode also supports Alice’s original demo token. Administrators can fund accounts and change their status.
 
+## Sprints 4 and 5 · Payment recovery and reconciliation
+
+Run `npm run demo:db:start` and `npm run demo:recovery` with the local demo configured. The walkthrough applies the operations migration and opens temporary accounts. It drops a response after the database commits, retries with the same key and checks the balances and audit trail.
+
+Administrators can call `GET /admin/reconciliation` for balance differences and `GET /admin/audit` for recent events. Audit filters accept `accountId`, `operationId` and `limit`. See [operations.md](operations.md) for recovery, monitoring and the release check.
+
 ## Sprint 3 · History and reversals
 
 With the local demo configured, run `npm run demo:db:start` and `npm run demo:history`. The walkthrough starts a temporary server and applies the history migration to that demo database. From a fresh Git checkout, run `npm ci` and use the fresh setup instructions below first.

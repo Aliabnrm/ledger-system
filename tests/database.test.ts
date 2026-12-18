@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
+import * as fc from 'fast-check';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { buildApp } from '../src/app.js';
 
@@ -80,7 +81,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -621,3 +622,229 @@ describe('history and reversal HTTP API', () => {
     }
   });
 });
+
+describe('HTTP payment recovery and operations', () => {
+  function recoveryApp() {
+    const pool = new pg.Pool({ connectionString: databaseUrl.toString(), application_name: 'recovery-test',
+      options: '-c role=ledger_runtime -c statement_timeout=8000' });
+    const app = buildApp(pool, [{ token: 'alice', id: alice }, { token: 'admin', id: admin }], false);
+    const path = '/transfers';
+    const payload = (amountCents: string) => ({ sourceAccountId: a, destinationAccountId: b, amountCents, currency: 'USD' });
+    const headers = (key: string) => ({ authorization: 'Bearer alice', 'idempotency-key': key });
+    const send = (amount: string, key: string) => app.inject({ method: 'POST', url: path, headers: headers(key), payload: payload(amount) });
+    return { app, send, path, payload, headers, async close() { await app.close(); await pool.end(); } };
+  }
+
+  async function blockedWorkers(blocker: ClientType, minimum: number) {
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const { rows } = await owner.query(`WITH RECURSIVE waiters(pid) AS (
+          SELECT $1::int UNION
+          SELECT a.pid FROM pg_stat_activity a JOIN waiters w ON w.pid = ANY(pg_blocking_pids(a.pid))
+          WHERE a.datname = current_database() AND a.application_name = 'recovery-test'
+        )
+        SELECT pid FROM waiters WHERE pid <> $1`, [backendPids.get(blocker)]);
+      if (rows.length >= minimum) return rows;
+      await delay(10);
+    }
+    throw new Error('Payment did not reach the expected lock');
+  }
+
+  test('HTTP contenders for $100 leave $20, and duplicate requests share a journal', async () => {
+    const api = recoveryApp();
+    const blocker = await client();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT id FROM ledger.accounts WHERE id=$1 FOR UPDATE', [a]);
+      const first = api.send('8000', 'concurrent-1');
+      const second = api.send('8000', 'concurrent-2');
+      const duplicate = api.send('8000', 'concurrent-1');
+      await blockedWorkers(blocker, 3);
+      await blocker.query('COMMIT');
+      const [one, two, replay] = await Promise.all([first, second, duplicate]);
+      expect([one.statusCode, two.statusCode].sort()).toEqual([201, 422]);
+      expect(replay.json()).toEqual(one.json());
+      expect(await balances(a, b)).toEqual(['2000', '8000']);
+      const { rows } = await owner.query(`SELECT j.id FROM ledger.journals j JOIN ledger.operations o ON o.id=j.operation_id
+        WHERE o.actor_id=$1 AND o.idempotency_key IN ('concurrent-1','concurrent-2')`, [alice]);
+      expect(rows).toHaveLength(1);
+    } finally {
+      await blocker.query('ROLLBACK');
+      await api.close();
+    }
+  });
+
+  test('an interrupted backend after the debit rolls back and the same key can post', async () => {
+    const api = recoveryApp();
+    const blocker = await client();
+    try {
+      await owner.query(`CREATE FUNCTION ledger.test_after_debit() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.side = 'debit' THEN PERFORM pg_advisory_xact_lock(932424); END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER z_test_after_debit AFTER INSERT ON ledger.entries
+        FOR EACH ROW EXECUTE FUNCTION ledger.test_after_debit()`);
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT pg_advisory_xact_lock(932424)');
+      const pending = api.send('3000', 'interrupted');
+      const [worker] = await blockedWorkers(blocker, 1);
+      await owner.query('SELECT pg_terminate_backend($1)', [worker.pid]);
+      const failed = await pending;
+      expect(failed.statusCode).toBe(503);
+      expect(failed.json().error).toBe('transfer_result_unknown');
+      const fresh = await client();
+      const { rows } = await fresh.query('SELECT id FROM ledger.operations WHERE actor_id=$1 AND idempotency_key=$2', [alice, 'interrupted']);
+      expect(rows).toEqual([]);
+      expect(await balances(a, b)).toEqual(['10000', '0']);
+      await blocker.query('ROLLBACK');
+      await owner.query('DROP TRIGGER z_test_after_debit ON ledger.entries');
+      expect((await api.send('3000', 'interrupted')).statusCode).toBe(201);
+      expect(await balances(a, b)).toEqual(['7000', '3000']);
+    } finally {
+      await blocker.query('ROLLBACK');
+      await api.close();
+      await owner.query('DROP TRIGGER IF EXISTS z_test_after_debit ON ledger.entries; DROP FUNCTION IF EXISTS ledger.test_after_debit()');
+    }
+  });
+
+  test('an explicitly aborted transaction retries with the same key', async () => {
+    const api = recoveryApp();
+    try {
+      await owner.query(`CREATE SEQUENCE ledger.test_attempt;
+        CREATE FUNCTION ledger.test_retry() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.side='debit' AND nextval('ledger.test_attempt')=1 THEN
+            RAISE EXCEPTION 'test serialization failure' USING ERRCODE='40001';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER z_test_retry AFTER INSERT ON ledger.entries FOR EACH ROW EXECUTE FUNCTION ledger.test_retry()`);
+      expect((await api.send('3000', 'automatic-retry')).statusCode).toBe(201);
+      expect((await owner.query('SELECT last_value FROM ledger.test_attempt')).rows[0].last_value).toBe('2');
+      expect(await balances(a, b)).toEqual(['7000', '3000']);
+    } finally {
+      await api.close();
+      await owner.query('DROP TRIGGER IF EXISTS z_test_retry ON ledger.entries; DROP FUNCTION IF EXISTS ledger.test_retry(); DROP SEQUENCE IF EXISTS ledger.test_attempt');
+    }
+  });
+
+  test('a real HTTP connection lost after commit recovers the original payment', async () => {
+    const api = recoveryApp();
+    let operationId: string | undefined;
+    api.app.addHook('onSend', async (request, reply, body) => {
+      if (request.headers['idempotency-key'] === 'lost-response' && !operationId) {
+        operationId = JSON.parse(String(body)).id;
+        reply.hijack();
+        reply.raw.destroy();
+      }
+      return body;
+    });
+    try {
+      const origin = await api.app.listen({ host: '127.0.0.1', port: 0 });
+      await expect(fetch(origin + api.path, { method: 'POST',
+        headers: { ...api.headers('lost-response'), 'content-type': 'application/json' },
+        body: JSON.stringify(api.payload('3000')),
+      })).rejects.toThrow();
+      expect(operationId).toBeTruthy();
+      const replay = await api.send('3000', 'lost-response');
+      expect(replay.statusCode).toBe(201);
+      expect(replay.json().id).toBe(operationId);
+      expect(await balances(a, b)).toEqual(['7000', '3000']);
+    } finally {
+      await api.close();
+    }
+  });
+
+  test('admins can trace an operation and identify a one-cent discrepancy', async () => {
+    const api = recoveryApp();
+    const authorization = { authorization: 'Bearer admin' };
+    const report = () => api.app.inject({ url: '/admin/reconciliation', headers: authorization });
+    try {
+      expect((await report()).json()).toEqual({ mismatchCount: 0, mismatches: [] });
+      for (const url of ['/admin/audit', '/admin/reconciliation']) {
+        expect((await api.app.inject({ url, headers: { authorization: 'Bearer alice' } })).statusCode).toBe(403);
+      }
+      const posted = await api.send('3000', 'audit-example');
+      expect(posted.headers['x-request-id']).toBeTruthy();
+      const operationId = posted.json().id;
+      const audit = await api.app.inject({ url: '/admin/audit?operationId=' + operationId, headers: authorization });
+      expect(audit.json().events).toMatchObject([{ operationId, actorId: alice, action: 'posted' }]);
+      await owner.query(`UPDATE ledger.ledger_accounts SET balance_cents=balance_cents+1
+        WHERE id=(SELECT ledger_account_id FROM ledger.accounts WHERE id=$1)`, [a]);
+      try {
+        expect((await report()).json()).toMatchObject({
+          mismatchCount: 1, mismatches: [{ accountId: a, storedCents: '7001', ledgerCents: '7000' }],
+        });
+      } finally {
+        await owner.query(`UPDATE ledger.ledger_accounts SET balance_cents=balance_cents-1
+          WHERE id=(SELECT ledger_account_id FROM ledger.accounts WHERE id=$1)`, [a]);
+      }
+    } finally {
+      await api.close();
+    }
+  });
+});
+
+test('generated deposits, transfers and reversals agree with an independent balance model', async () => {
+  const seed = process.env.PAYMENT_TEST_SEED ? Number(process.env.PAYMENT_TEST_SEED) : undefined;
+  const path = process.env.PAYMENT_TEST_PATH;
+  await fc.assert(fc.asyncProperty(fc.array(fc.record({
+    action: fc.constantFrom('deposit', 'transfer', 'reverse'),
+    amount: fc.integer({ min: 1, max: 18000 }),
+    direction: fc.boolean(),
+    reference: fc.nat({ max: 20 }),
+  }), { minLength: 8, maxLength: 20 }), async operations => {
+    await runtime.query('BEGIN');
+    const model = [10000, 0];
+    const accounts = [a, b];
+    const users = [alice, bob];
+    const posted: { id: string; source: number; amount: number; reversed: boolean }[] = [];
+    try {
+      for (const operation of operations) {
+        const source = operation.direction ? 0 : 1;
+        const destination = 1 - source;
+        const amount = operation.amount;
+        if (operation.action === 'deposit') {
+          const result = await command(runtime, { actor: admin, type: 'deposit', destination: accounts[destination], amount: String(amount) });
+          expect(result.outcome).toBe('posted');
+          model[destination] += amount;
+        } else if (operation.action === 'transfer') {
+          const result = await command(runtime, { actor: users[source], type: 'transfer', source: accounts[source],
+            destination: accounts[destination], amount: String(amount) });
+          if (model[source] < amount) {
+            expect(result.rejection_code).toBe('insufficient_funds');
+          } else {
+            expect(result.outcome).toBe('posted');
+            model[source] -= amount;
+            model[destination] += amount;
+            posted.push({ id: result.id, source, amount, reversed: false });
+          }
+        } else {
+          const original = posted[operation.reference % posted.length];
+          if (!original) continue;
+          const recipient = 1 - original.source;
+          const result = await command(runtime, { actor: admin, type: 'reversal', original: original.id, reason: 'model test' });
+          if (original.reversed) {
+            expect(result.rejection_code).toBe('already_reversed');
+          } else if (model[recipient] < original.amount) {
+            expect(result.rejection_code).toBe('insufficient_funds');
+          } else {
+            expect(result.outcome).toBe('posted');
+            original.reversed = true;
+            model[recipient] -= original.amount;
+            model[original.source] += original.amount;
+          }
+        }
+        const { rows } = await runtime.query('SELECT (ledger.read_account($1,$2)).balance_cents AS balance', [admin, a]);
+        const second = await runtime.query('SELECT (ledger.read_account($1,$2)).balance_cents AS balance', [admin, b]);
+        expect([rows[0].balance, second.rows[0].balance]).toEqual(model.map(String));
+      }
+      // Check the deferred financial constraints before discarding this generated example.
+      await runtime.query('SET CONSTRAINTS ALL IMMEDIATE');
+      expect((await runtime.query('SELECT ledger.reconciliation_count() AS count')).rows[0].count).toBe(0);
+    } finally {
+      await runtime.query('ROLLBACK');
+    }
+  }), { numRuns: 30, seed, path });
+}, 15000);

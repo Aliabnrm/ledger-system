@@ -101,3 +101,7 @@ Track posting latency, lock wait time, retries, rejection reasons and mismatch c
 Implemented in Sprint 1. The simulation uses one-hour opaque sessions. The server checks PostgreSQL on every authenticated request so logout takes effect on the next request, at the cost of a database lookup. An already authorized request may finish. The API stores only a SHA-256 digest of each random 32-byte token. Passwords use scrypt with a random 16-byte salt, N 32768, r 8 and p 3. Setup assigns roles. Clients cannot choose their owner ID or privileges.
 
 A customer may open accounts, list and read their own accounts, and spend from an owned active account. Administrators can inspect every account. Account creation is customer-only. Denied transfer attempts create no journal. Audit events record successful sign-in and logout. The original static demo identity is available only with explicit demo configuration and has no session expiry. Run the session walkthrough with static identities disabled.
+
+## ADR-07 · Retry explicit transaction aborts
+
+Retry PostgreSQL serialization failures and deadlocks up to twice after releasing the connection. Use the original actor, key and payment details with a short delay and jitter. These errors guarantee the transaction aborted. If a connection fails after a payment is attempted, return an uncertain outcome and let the client replay its request. The unique key and committed outcome make the replay safe even after a lost HTTP response.
