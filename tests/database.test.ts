@@ -82,7 +82,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -1023,4 +1023,77 @@ describe('self-service identity', () => {
       expect((await send()).statusCode).toBe(429);
     } finally { await app.close(); await pool.end(); }
   }, 10000);
+});
+
+describe('customer dashboard', () => {
+  test('reads a consistent snapshot during an uncommitted transfer and after commit', async () => {
+    const writer = await client(true);
+    const read = async () => (await runtime.query('SELECT ledger.customer_dashboard($1) AS data', [alice])).rows[0].data;
+    await writer.query('BEGIN');
+    await transfer('1234', randomUUID(), writer);
+    const before = await read();
+    expect(before.accounts[0].balanceCents).toBe('10000');
+    expect(before.months.at(-1)).toMatchObject({ closingCents: '10000', outCents: '0' });
+    await writer.query('COMMIT');
+    const after = await read();
+    expect(after.accounts[0].balanceCents).toBe('8766');
+    expect(after.months.at(-1)).toMatchObject({ closingCents: '8766', outCents: '1234' });
+  });
+
+  test('isolates customers, excludes own transfers and rejections, and separates returned money', async () => {
+    const pool = new pg.Pool({ connectionString: databaseUrl.href, options: '-c role=ledger_runtime' });
+    const api = buildApp(pool, [{ token: 'alice', id: alice }, { token: 'bob', id: bob }, { token: 'admin', id: admin }], false);
+    const view = (token: string, url = '/dashboard') => api.inject({ url, headers: { authorization: 'Bearer ' + token } });
+    try {
+      expect((await api.inject({ url: '/dashboard' })).statusCode).toBe(401);
+      expect((await view('admin')).statusCode).toBe(403);
+      expect((await view('alice', '/dashboard?actor=' + bob)).statusCode).toBe(400);
+      const second = await open(alice);
+      await command(runtime, { actor: alice, type: 'transfer', source: a, destination: second, amount: '4000' });
+      await transfer('99000');
+      const payment = await transfer();
+      await transfer('1200');
+      await command(runtime, { actor: admin, type: 'reversal', original: payment.id, reason: 'Correction' });
+      const dashboard = (await view('alice')).json();
+      expect(dashboard.accounts.map((account: { id: string }) => account.id).sort()).toEqual([a, second].sort());
+      expect(dashboard.months).toHaveLength(6);
+      expect(dashboard.months.at(-1)).toMatchObject({
+        openingCents: '0', inCents: '13000', outCents: '4200', closingCents: '8800', payments: 2,
+        returnedCents: '3000', reclaimedCents: '0', sentCents: '4200', largest: { id: payment.id, amountCents: '3000' },
+      });
+      expect((await view('bob')).json().months.at(-1)).toMatchObject({
+        inCents: '4200', outCents: '3000', sentCents: '0', payments: 0, reclaimedCents: '3000', largest: null,
+      });
+    } finally { await api.close(); await pool.end(); }
+  });
+
+  test('carries older balances through quiet months and separates a reversal across UTC boundaries', async () => {
+    // Set times only on insertion in this isolated test database. Posted rows remain immutable.
+    await owner.query(`CREATE FUNCTION ledger.test_posting_time() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        NEW.posted_at := (date_trunc('month',now() AT TIME ZONE 'UTC')
+          - current_setting('test.age')::interval) AT TIME ZONE 'UTC';
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER test_time BEFORE INSERT ON ledger.journals
+        FOR EACH ROW EXECUTE FUNCTION ledger.test_posting_time()`);
+    try {
+      await runtime.query("SET TIME ZONE 'Asia/Tehran'; SET test.age='7 months'");
+      const amount = '9007199254740993';
+      await command(runtime, { actor: admin, type: 'deposit', destination: b, amount });
+      await runtime.query("SET test.age='1 microsecond'");
+      const payment = await command(runtime, { actor: bob, type: 'transfer', source: b, destination: a, amount: '17' });
+      await runtime.query("SET test.age='0 seconds'");
+      await command(runtime, { actor: admin, type: 'reversal', original: payment.id, reason: 'Cross-month' });
+      const { months } = (await runtime.query('SELECT ledger.customer_dashboard($1) AS data', [bob])).rows[0].data;
+      for (const month of months.slice(0, 4)) {
+        expect(month).toMatchObject({ openingCents: amount, closingCents: amount, inCents: '0', outCents: '0' });
+      }
+      expect(months[4]).toMatchObject({ openingCents: amount, outCents: '17', closingCents: '9007199254740976' });
+      expect(months[5]).toMatchObject({ openingCents: '9007199254740976', returnedCents: '17', closingCents: amount });
+    } finally {
+      await runtime.query('RESET TIME ZONE');
+      await owner.query('DROP TRIGGER test_time ON ledger.journals; DROP FUNCTION ledger.test_posting_time()');
+    }
+  });
 });

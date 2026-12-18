@@ -82,3 +82,17 @@ ledger_runtime as owner, and deploy the previous API and UI together. Keep the n
 and all posted journals. Revoke that grant before re-enabling the new API.
 Review pending. Trace simultaneous confirmations through src/identity.ts and db/011_identity.sql
 and check that the losing request never creates a second posting.
+
+## Dashboard upgrade
+
+Apply db/012_dashboard.sql as the migration owner after 011, then rebuild and restart
+the API and UI. Local demo:web applies the migration automatically. The migration adds
+two indexes and one read-only function. Index creation may block writes, so plan a
+maintenance window for a large database. Revert the API and UI together if needed.
+Indexes and function can remain in place. No ledger rows need to be restored.
+
+Check GET /dashboard as a customer. Sum of account balances should equal the newest
+closingCents. In every period openingCents + inCents − outCents must equal closingCents.
+If unexpected, check reconciliation and UTC journal posting dates before changing anything.
+Review pending. Trace a reversal across two months using tests/database.test.ts and
+db/012_dashboard.sql. The dashboard has not been benchmarked under production load.

@@ -64,3 +64,11 @@ Provide private profile editing and password recovery. Use OWASP recovery guidan
 existing identities and keep registration customer-only. Test replay, expiry, concurrent
 confirmation, session revocation and a real browser journey. Never expose secrets in responses
 or logs. Document demo delivery, real delivery configuration and rollback.
+
+## Sprint 9 · Customer dashboard
+
+Apply the shared prompt. Help customers explain their balance and identify their largest
+outgoing transfer without reading every history page. Compare six UTC months of posted
+cash flow and closing balances across owned accounts. Explain corrections, self-transfers
+and timing. Make exact values keyboard accessible and link the largest payment to its journal.
+Test authorization, missing months, concurrent payment refresh, reversals, precision and mobile layout.

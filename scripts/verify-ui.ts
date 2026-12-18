@@ -99,6 +99,21 @@ try {
   expect(payment).toHaveLength(1);
   await alice.getByRole('button', { name: 'Close dialog' }).click();
   await expect(alice.getByTestId('total-balance')).toHaveText('$70.00');
+  await expect(alice.getByTestId('money-out')).toHaveText('$30.00');
+  await expect(alice.getByTestId('money-in')).toHaveText('$100.00');
+  await alice.screenshot({ path: 'work/ui-cash-flow.png', fullPage: true });
+  await alice.getByRole('button', { name: 'Balance', exact: true }).click();
+  await expect(alice.locator('.trend-plot polyline')).toBeVisible();
+  const months = alice.getByRole('group', { name: 'Inspect month' }).getByRole('button');
+  await expect(months).toHaveCount(6);
+  await months.first().press('Enter');
+  await expect(alice.getByTestId('money-in')).toHaveText('$0.00');
+  await expect(alice.getByTestId('total-balance')).toHaveText('$70.00');
+  await months.last().click();
+  await alice.getByRole('button', { name: 'Cash flow', exact: true }).click();
+  await alice.getByRole('button', { name: /Largest transfer/ }).click();
+  await expect(alice.getByRole('dialog')).toContainText(payment[0].id);
+  await alice.getByRole('button', { name: 'Close dialog' }).click();
   await alice.getByRole('button', { name: 'Activity', exact: true }).click();
   await alice.getByLabel('Type', { exact: true }).selectOption('transfer');
   await alice.getByRole('button', { name: 'Apply filters', exact: true }).click();
@@ -127,6 +142,11 @@ try {
   await admin.getByRole('button', { name: 'View original payment', exact: true }).click();
   await expect(admin.getByRole('button', { name: 'View linked reversal' })).toBeVisible();
   await admin.getByRole('button', { name: 'Close dialog' }).click();
+  await alice.getByRole('button', { name: 'Overview', exact: true }).click();
+  await alice.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(alice.getByTestId('total-balance')).toHaveText('$100.00');
+  await expect(alice.getByTestId('money-in')).toHaveText('$130.00');
+  await expect(alice.getByText('Returned to you by reversal · $30.00')).toBeVisible();
   await admin.getByRole('button', { name: 'Operations', exact: true }).click();
   await expect(admin.getByRole('heading', { name: 'Balances match the ledger' })).toBeVisible();
   await expect(admin.getByRole('heading', { name: 'Audit trail', exact: true })).toBeVisible();
@@ -150,6 +170,13 @@ try {
   }, accounts.alice);
   expect(denied).toBe(404);
   expect(await bob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(bob.getByText('Returned to senders by reversal · $30.00')).toBeVisible();
+  await bob.getByRole('button', { name: 'Balance', exact: true }).click();
+  await bob.getByRole('group', { name: 'Inspect month' }).getByRole('button').first().click();
+  await expect(bob.getByTestId('money-in')).toHaveText('$0.00');
+  await bob.getByRole('group', { name: 'Inspect month' }).getByRole('button').last().click();
+  await expect(bob.locator('.activity-rows')).toBeVisible();
+  expect(await bob.locator('.activity-rows').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await bob.screenshot({ path: 'work/ui-mobile.png', fullPage: true });
   const mobileAccess = await new AxeBuilder({ page: bob }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(mobileAccess.violations, JSON.stringify(mobileAccess.violations)).toEqual([]);
@@ -192,7 +219,7 @@ try {
   await expect(bob.getByLabel('Display name')).toHaveValue('Taylor');
   expect(issues).toEqual([]);
   expect((await owner.query('SELECT ledger.reconciliation_count() AS count')).rows[0].count).toBe(0);
-  console.log('Browser checks passed: signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
+  console.log('Browser checks passed: dashboard charts, month selection, drill-down, signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
 } finally {
   await browser?.close();
   await app.close();

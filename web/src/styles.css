@@ -41,8 +41,8 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; }
 .break { overflow-wrap: anywhere; }
 .stack { display: flex; flex-direction: column; gap: 18px; }
 .sr-only { position: absolute; height: 1px; width: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-.skip-link { position: fixed; top: -100px; left: 16px; background: white; padding: 14px; z-index: 50; }
-.skip-link:focus { top: 12px; }
+.skip-link { position: fixed; top: 12px; left: 16px; background: white; padding: 14px; z-index: 50; }
+.skip-link:not(:focus) { clip-path: inset(50%); pointer-events: none; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 600; letter-spacing: -.9px; text-decoration: none; color: var(--ink); }
 .brand-mark { display: grid; place-items: center; background: #1c5749; color: #fff; width: 32px; height: 35px; border-radius: 9px 9px 3px 9px; font-size: 22px; font-weight: 500; }
 .workspace { display: grid; grid-template-columns: 226px minmax(0, 1fr); min-height: 100vh; }
@@ -102,7 +102,6 @@ nav button:hover { background: #f1f6f3; }
 .panel { border: 1px solid var(--line); background: white; border-radius: var(--radius); overflow: hidden; }
 .panel-heading { padding: 21px 24px; border-bottom: 1px solid #e9eeeb; flex-wrap: wrap; }
 .inline-label select { font-size: 11px; padding: 7px 25px 7px 10px; max-width: 270px; }
-.table-hint { display: none; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; }
 th { background: #fcfdfc; color: #52685e; font-size: 10px; font-weight: 500; padding: 12px 22px; border-bottom: 1px solid #e9eeeb; }
@@ -193,7 +192,7 @@ dt { color: var(--muted); } dd { margin: 0; }
   .topbar-user .avatar { display: none; }
   .mobile-signout { display: inline-block; font-size: 11px; }
   nav { flex-direction: row; gap: 5px; }
-  nav button { flex: 1; padding: 10px; justify-content: center; font-size: 12px; }
+  nav button { flex: 1; padding: 8px 4px; gap: 4px; justify-content: center; font-size: 12px; }
   .main-content { padding: 25px 16px 0; }
   .page-heading { flex-direction: column; gap: 18px; }
   .page-heading .actions { width: 100%; }
@@ -204,7 +203,6 @@ dt { color: var(--muted); } dd { margin: 0; }
   .balance-summary strong { font-size: 29px; margin: 17px 0; }
   .accounts-grid { grid-template-columns: 1fr; }
   .panel-heading { padding: 18px; }
-  .table-hint { display: block; padding: 8px 16px; color: var(--muted); font-size: 10px; }
   th, td { padding: 12px 14px; }
   td { font-size: 11px; }
   .page-footer { font-size: 9px; }

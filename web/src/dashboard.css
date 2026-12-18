@@ -1,0 +1,68 @@
+.financial-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr);
+  gap: 20px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.cash-summary .balance-summary { border-radius: 0; min-height: 0; }
+.cash-summary .balance-summary strong { margin: 12px 0; }
+.monthly-report, .trend { padding: 22px 26px; }
+.monthly-report h2 { font-size: 15px; }
+.monthly-report dl { display: grid; gap: 10px; margin: 16px 0 0; font-size: 13px; }
+.monthly-report dl div { display: flex; justify-content: space-between; gap: 12px; }
+.monthly-report dt { color: var(--muted); }
+.monthly-report dd { margin: 0; font-weight: 500; text-align: right; }
+.monthly-report dl div:last-child { padding-top: 12px; border-top: 1px solid var(--line); }
+.trend { display: flex; flex-direction: column; gap: 15px; }
+.trend-heading, .trend-legend { flex-wrap: wrap; gap: 8px; }
+.trend-switch { background: #eef3f1; border-radius: 9px; padding: 3px; display: flex; }
+.trend-switch button, .month-options button { background: transparent; color: var(--muted); font-size: 12px; font-weight: 500; }
+.trend-switch button { padding: 8px 13px; border-radius: 7px; }
+.trend-switch button[aria-pressed=true] { background: white; color: var(--ink); box-shadow: 0 1px 4px #183d3620; }
+.trend-legend { color: var(--muted); font-size: 12px; }
+.trend-legend i { display: inline-block; height: 10px; width: 10px; margin-right: 6px; background: #197464; border-radius: 3px; }
+.trend-legend i.out { margin-left: 14px; background: #b35c35; }
+.trend-plot { position: relative; min-height: 158px; flex: 1; }
+.trend-plot svg { position: absolute; width: 100%; height: calc(100% - 30px); }
+.month-options { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(6, 1fr); }
+.month-options button { display: flex; align-items: flex-end; justify-content: center; border-radius: 8px; padding: 0; }
+.month-options button:hover, .month-options button[aria-pressed=true] { background: #1974640d; }
+.month-options span { padding: 6px 9px; border-radius: 6px; }
+.month-options button[aria-pressed=true] span { background: var(--primary); color: white; }
+.transfer-insight { background: #f3f7f4; padding: 14px 18px; border-radius: 10px; font-size: 13px; }
+.transfer-insight .eyebrow { margin-bottom: 5px; }
+.transfer-insight .text-button { padding-left: 0; }
+.incoming { color: var(--primary); }
+@media (max-width: 1050px) {
+  .financial-overview { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .cash-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .cash-summary .balance-summary { display: flex; flex-direction: column; justify-content: center; }
+}
+@media (max-width: 640px) {
+  .cash-summary { display: block; }
+  .monthly-report, .trend { padding: 18px; }
+  .month-options span { padding: 7px 4px; }
+  .trend-heading h2 { font-size: 15px; }
+  .trend-switch button { padding: 8px; }
+}
+@media (max-width: 760px) {
+  .activity-rows table, .activity-rows tbody { display: block; }
+  .activity-rows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .activity-rows tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 8px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .activity-rows td { padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .activity-rows td.number { grid-area: 1 / 2; font-size: 13px; }
+  .activity-rows td:nth-child(2) { grid-area: 2 / 1; font-size: 10px; }
+  .activity-rows td:nth-child(3) { grid-area: 2 / 2; text-align: right; }
+  .activity-rows td:last-child { grid-column: 1 / -1; }
+  .activity-rows .text-button { min-height: 36px; width: 100%; text-align: left; }
+  .activity-rows .text-button::after { content: ' details →'; }
+  .account-balance { max-width: 100%; overflow-wrap: anywhere; }
+}

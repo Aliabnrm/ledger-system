@@ -1,3 +1,4 @@
+import { Dashboard, type DashboardData } from './Dashboard';
 import { Login, Profile } from './Identity';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, message, request } from './api';
@@ -20,6 +21,7 @@ function loadIntent(user: User): Intent | null {
 export default function App() {
   const [token, setToken] = useState<string | null>(() => sessionStorage.getItem('ledger.token'));
   const [user, setUser] = useState<User | null>(null);
+  const [months, setMonths] = useState<DashboardData['months']>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [selected, setSelected] = useState('');
   const [page, setPage] = useState<Page>('overview');
@@ -50,15 +52,21 @@ export default function App() {
   }, [token]);
 
   async function refresh(signal?: AbortSignal) {
-    if (!token) return;
-    const result = await request<{ accounts: Account[] }>(token, '/accounts', { signal });
+    if (!token || !user) return;
+    const result = user.role === 'customer'
+      ? await request<DashboardData>(token, '/dashboard', { signal })
+      : { ...await request<{ accounts: Account[] }>(token, '/accounts', { signal }), months: [] };
+    if (signal?.aborted) return;
+    setMonths(result.months);
     setAccounts(result.accounts);
     setSelected(current => result.accounts.some(account => account.id === current) ? current : result.accounts[0]?.id ?? '');
   }
   useEffect(() => {
     if (!user) return;
     const controller = new AbortController();
-    void refresh(controller.signal).catch(error => { if (!controller.signal.aborted) setError(message(error)); });
+    void refresh(controller.signal).catch(error => {
+      if (!controller.signal.aborted) setError('Could not refresh balances. ' + message(error));
+    });
     return () => controller.abort();
   }, [user?.id, version]);
 
@@ -75,7 +83,7 @@ export default function App() {
       if (!(error instanceof ApiError && error.status === 401)) { setError(message(error)); setBusy(false); return; }
     }
     sessionStorage.removeItem('ledger.token');
-    setShowProfile(false); setToken(null); setUser(null); setAccounts([]); setPending(null); setPage('overview');
+    setShowProfile(false); setToken(null); setUser(null); setAccounts([]); setMonths([]); setPending(null); setPage('overview');
     setDetailId(null); setReview(null); setAction(null); setBusy(false); setError(''); setNotice('');
   }
   async function execute(intent: Intent) {
@@ -152,7 +160,7 @@ export default function App() {
       <main id="main" className="main-content" tabIndex={-1}>
         <div className="page-heading"><div><p className="eyebrow">{admin ? 'FINANCIAL OPERATIONS' : 'YOUR ACCOUNTS'}</p><h1>{title}</h1>
           <p className="muted">{admin ? 'Manage access and follow each financial record.' : 'Your balances and payment activity, in one place.'}</p></div>
-          <div className="actions"><button className="secondary" onClick={() => setVersion(value => value + 1)}>Refresh</button>
+          <div className="actions"><button className="secondary" onClick={() => { setError(''); setVersion(value => value + 1); }}>Refresh</button>
             {admin ? <button className="primary" disabled={!!pending || !active || busy} onClick={() => begin('deposit')}>+ Add funds</button>
               : <button className="primary" disabled={!!pending || !active || busy} onClick={() => begin('transfer')}>Send money ↗</button>}</div></div>
         {notice && <div className="alert success" role="status">{notice}</div>}
@@ -163,12 +171,14 @@ export default function App() {
           <button className="primary" disabled={busy} onClick={() => void execute(pending)}>{busy ? 'Confirming…' : 'Retry original request'}</button>
         </section>}
         {page === 'overview' && <>
-          <div className="summary-grid"><section className="balance-summary"><div className="split"><p>{admin ? 'Customer balances' : 'Total balance'}</p><span>USD</span></div><strong data-testid="total-balance">{money(total)}</strong>
+          {admin ? <div className="summary-grid"><section className="balance-summary"><div className="split"><p>Customer balances</p><span>USD</span></div><strong data-testid="total-balance">{money(total)}</strong>
             <p><span className="light-dot" />Across {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</p></section>
             <section className="stat-card"><span className="stat-symbol">◫</span><p>Active accounts</p><strong>{active}</strong><span className="small muted">{accounts.length - active} suspended</span></section>
-            <section className="stat-card"><span className="stat-symbol">↗</span><p>{admin ? 'Account controls' : 'Move money'}</p><h2>{admin ? 'Review access' : 'Make a transfer'}</h2>
-              <p className="small muted">{admin ? 'Status changes require a reason.' : 'Send USD to another account.'}</p><button className="text-button" disabled={!selected || !!pending} onClick={() => admin ? begin('status') : begin('transfer')}>{admin ? 'Change status' : 'Start a payment'} →</button></section>
-          </div>
+            <section className="stat-card"><span className="stat-symbol">↗</span><p>Account controls</p><h2>Review access</h2>
+              <p className="small muted">Status changes require a reason.</p><button className="text-button" disabled={!selected || !!pending} onClick={() => begin('status')}>Change status →</button></section>
+          </div> : months.length
+            ? <Dashboard months={months} accounts={accounts} open={setDetailId} />
+            : !error && <p role="status">Loading your dashboard…</p>}
           <section className="section"><div className="section-heading"><h2>{admin ? 'Customer accounts' : 'Your accounts'}</h2>
             {admin ? <button className="text-button" disabled={busy || !selected} onClick={() => begin('status')}>Change account status</button>
               : <button className="text-button" disabled={busy} onClick={() => void openAccount()}>+ Open account</button>}</div>

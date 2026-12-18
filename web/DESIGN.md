@@ -40,3 +40,11 @@ The local interface stores the session token and pending intent in browser sessi
 Run npm run verify:ui with TEST_DATABASE_URL set. The test creates and drops an isolated database, opens three browser contexts, interrupts a transfer response after commit, reloads and retries. It checks journal uniqueness, a linked reversal, administrator controls, mobile overflow, keyboard focus and axe WCAG A/AA findings on the tested pages. Screenshots are saved under work/.
 
 Independent engineering review remains pending.
+
+## Customer analytics
+
+Dashboard.tsx renders six month buttons over a decorative SVG. Its default view compares
+incoming (green, left) and outgoing (copper, right) amounts. The line view shows closing
+balances. Each button exposes the exact figures to assistive technology. The selected
+month controls the breakdown and transfer insight. The current balance stays anchored.
+At phone widths activity rows stack to keep amounts, statuses and detail actions visible.

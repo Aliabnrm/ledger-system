@@ -117,3 +117,11 @@ Keep one Fastify application with separate identity, account, payment, ledger an
 - POST /password-resets/confirm with code and password. Revoke prior sessions. Expired, reused or wrong-purpose codes fail.
 - GET /sessions/current shows private profile. PATCH /profile changes only displayName.
 - Acceptance requires a browser signup, profile edit and reset, a simultaneous signup race with one deposit, and existing payment tests passing.
+
+## Sprint 9 · Financial overview
+
+GET /dashboard takes only the signed-in customer identity. Return accounts plus six UTC
+months in ascending order, including the current partial month. Every amount is a string
+of USD cents. For each month, opening + in − out = closing. Internal moves and rejected
+attempts must contribute zero. A $30 transfer followed by a reversal leaves $30 sent
+and $30 returned visible. Users can inspect a month and open its largest outgoing transfer.

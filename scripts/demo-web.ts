@@ -18,6 +18,9 @@ try {
   if (!(await owner.query("SELECT to_regclass('ledger.customer_profiles') AS profiles")).rows[0].profiles) {
     await owner.query(await readFile(new URL('../db/011_identity.sql', import.meta.url), 'utf8'));
   }
+  if (!(await owner.query("SELECT to_regprocedure('ledger.customer_dashboard(uuid)') AS dashboard")).rows[0].dashboard) {
+    await owner.query(await readFile(new URL('../db/012_dashboard.sql', import.meta.url), 'utf8'));
+  }
   await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin') ON CONFLICT DO NOTHING");
   if (existing) {
     console.log('Existing web demo credentials are in .demo-web.json. Account balances retain your earlier activity.');

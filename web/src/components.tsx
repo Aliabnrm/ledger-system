@@ -152,15 +152,21 @@ export function History({ token, accounts, selected, select, version, open, comp
       <button className="secondary">Apply filters</button>
     </form>}
     {error && <p role="alert" className="alert error">{error}</p>}
-    {items.length > 0 && <p className="table-hint">Scroll the table for amounts and details.</p>}
-    {items.length > 0 && <div className="table-scroll"><table><caption className="sr-only">Payments for the selected account</caption>
+    {items.length > 0 && <div className="table-scroll activity-rows"><table><caption className="sr-only">Payments for the selected account</caption>
       <thead><tr><th>Transaction</th><th>Date</th><th>Status</th><th className="number">Amount</th><th><span className="sr-only">Details</span></th></tr></thead>
-      <tbody>{items.map(operation => <tr key={operation.id}>
-        <td><div className="transaction-title">{operation.type === 'deposit' ? '↓' : operation.type === 'reversal' ? '↶' : '↗'} <span>{operation.type}</span></div>
+      <tbody>{items.map(operation => {
+        const posted = operation.status === 'posted';
+        const incoming = operation.destinationAccountId === selected;
+        const direction = posted ? (incoming ? 'Received' : 'Sent') : 'Rejected';
+        return <tr key={operation.id}>
+        <td><div className="transaction-title"><span aria-hidden="true">{posted ? (incoming ? '↙' : '↗') : '×'}</span>
+          <span>{operation.type}{operation.type === 'transfer' && posted && ' · ' + direction}</span></div>
           <code className="subtext">{shortId(operation.id)}</code>{operation.reversalId && <span className="subtext">Reversal linked</span>}</td>
         <td className="muted">{date(operation.createdAt)}</td><td><Status value={operation.status} /></td>
-        <td className="number">{money(operation.amountCents)}</td><td><button className="text-button" onClick={() => open(operation.id)}>View</button></td>
-      </tr>)}</tbody></table></div>}
+        <td className={posted && incoming ? 'number incoming' : 'number'}>
+          {posted && <span>{incoming ? '+' : '−'}</span>}{money(operation.amountCents)}
+        </td><td><button className="text-button" onClick={() => open(operation.id)}>View</button></td>
+      </tr>; })}</tbody></table></div>}
     {!busy && !error && !items.length && <Empty>{selected ? 'No transactions match this view.' : 'Open an account to see its activity.'}</Empty>}
     {busy && <p className="loading" role="status">Loading activity…</p>}
     {!compact && next && <div className="panel-footer"><button className="secondary" disabled={busy} onClick={() => void load(next)}>Load more</button></div>}

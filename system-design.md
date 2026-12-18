@@ -137,3 +137,19 @@ PostgreSQL consumes the code and creates the identity, wallet and optional sandb
 in one transaction. A username conflict rolls back consumption. Reset and session creation
 serialize on credentials so an old password check cannot start a session after reset.
 Keep legacy logins unchanged. Only verified customers have email recovery.
+
+## ADR-11 · Customer cash flow
+
+GET /dashboard authenticates in Fastify. A single stable PostgreSQL query reads the
+customer's accounts, posted journal entries and cached balances under one snapshot.
+Grouping entries by journal cancels transfers between owned accounts before aggregation.
+Use posting time in UTC, including reversals in their actual month. Cash flow includes
+funding and corrections. Only outgoing transfers count toward the spending insight.
+Do not infer merchants or categories from account IDs.
+
+A browser calculation from paginated history risks missing rows. A summary table would
+introduce another projection to reconcile. Start with six rows calculated on demand.
+Follow [PostgreSQL window semantics](https://www.postgresql.org/docs/17/functions-window.html)
+with an explicit frame excluding the current month to subtract later net changes from
+today's balance. This assumes reconciliation holds. The response is bounded but reads
+can still scale with a customer's historical entry count. Profile before adding rollups.

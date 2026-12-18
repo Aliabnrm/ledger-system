@@ -43,6 +43,15 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
     return { id: row.id, status: row.status, currency: row.currency, balanceCents: row.balance_cents };
   }
 
+  app.get('/dashboard', {
+    onRequest: authenticate,
+    schema: { querystring: { type: 'object', additionalProperties: false, properties: {} } },
+  }, async (request, reply) => {
+    const { rows: [row] } = await pool.query('SELECT ledger.customer_dashboard($1) AS dashboard', [request.actorId]);
+    if (!row.dashboard) return reply.code(403).send({ error: 'forbidden' });
+    return row.dashboard;
+  });
+
   app.get('/accounts', { onRequest: authenticate }, async request => {
     const result = await pool.query<AccountRow>('SELECT * FROM ledger.browse_accounts($1)', [request.actorId]);
     return { accounts: result.rows.map(row => ({ ...accountResponse(row), ownerName: row.owner_name })) };
