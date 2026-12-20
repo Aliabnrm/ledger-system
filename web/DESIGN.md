@@ -57,3 +57,11 @@ decoding images locally with a lazy-loaded reader. qrcode.react renders a downlo
 canvas. See public/qr-licenses.txt for dependency licenses. A shared link selects a
 request, never a source wallet or confirmation action. The existing intent recovery
 component handles both direct and requested transfers.
+
+## Notifications and downloads
+
+Reports.tsx polls the customer inbox every 15 seconds and refreshes when opened.
+Selecting an alert marks it read and opens the existing transaction details. Activity
+shows monthly statement controls and recent jobs. Pending jobs poll every 1.5 seconds.
+Downloads use an authenticated fetch and short-lived browser object URLs. The worker
+renders the same USD values from a single account snapshot into both formats.

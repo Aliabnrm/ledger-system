@@ -168,3 +168,18 @@ to serialize payment and cancellation. Call the existing poster with a server-on
 reference in the reason to distinguish retries from unrelated transfers. Replay the same
 intent before checking terminal status. A rejection leaves the request open. Reversals do
 not reopen it. This adds a database read to request payment and no extra financial writer.
+
+## ADR-13 · Private notifications and document generation
+
+An AFTER INSERT trigger on issued receipts selects distinct account owners. A primary key
+on owner and operation prevents duplicate notifications on receipt retry. This avoids a
+second fan-out queue but delays notifications if receipt processing stalls. Prior receipts
+remain downloadable without retroactive alerts. The customer inbox polls and supports
+persistent read state.
+
+Generating a statement during payment would extend lock duration. Instead the existing
+worker alternates between receipts and document jobs. Use [PostgreSQL SKIP LOCKED](https://www.postgresql.org/docs/17/sql-select.html#SQL-FOR-UPDATE-SHARE)
+only for claiming work. A short lease and per-attempt token fence stale workers. One
+statement snapshot feeds both files. Store them together for 24 hours in PostgreSQL for
+atomic access control and expiry. Bound work to 5,000 movements per month and fail
+explicitly above that. Revisit object storage and streaming for larger workloads.

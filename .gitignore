@@ -8,3 +8,4 @@ test-results/
 .demo-web.json
 work/
 .local-mail.txt
+.venv/

@@ -1,3 +1,4 @@
+import { useNotifications, InboxList, Reports } from './Reports';
 import { Requests } from './Requests';
 import { SaveRecipient } from './Recipients';
 import { readLink } from './qr';
@@ -19,6 +20,19 @@ function loadIntent(user: User): Intent | null {
     const value = JSON.parse(sessionStorage.getItem(pendingKey(user)) ?? 'null');
     return value?.key && value?.path && value?.body ? value : null;
   } catch { return null; }
+}
+
+function Notifications({ token, version, open }: { token: string; version: number; open: (id: string) => void }) {
+  const feed = useNotifications(token, version);
+  const [visible, setVisible] = useState(false);
+  return <>
+    <button className="text-button inbox-button" onClick={() => { feed.refresh(); setVisible(true); }}>
+      Notifications{feed.data.unread ? ' (' + feed.data.unread + ')' : ''}
+    </button>
+    {visible && <Modal title="Notifications" close={() => setVisible(false)}>
+      <InboxList token={token} feed={feed} open={id => { setVisible(false); open(id); }} />
+    </Modal>}
+  </>;
 }
 
 export default function App() {
@@ -174,6 +188,7 @@ export default function App() {
     </aside>
     <div className="main-shell">
       <header className="topbar"><span>{admin ? 'Administration' : 'Personal workspace'}</span><span className="topbar-user">
+        {!admin && <Notifications token={token} version={version} open={setDetailId} />}
         {user.email ? <button className="text-button" onClick={() => setShowProfile(true)}>My profile</button> : user.username}<span className="avatar small-avatar">{user.username[0].toUpperCase()}</span><button className="text-button mobile-signout" disabled={busy} onClick={() => void logout()}>Sign out</button></span></header>
       <main id="main" className="main-content" tabIndex={-1}>
         <div className="page-heading"><div><p className="eyebrow">{admin ? 'FINANCIAL OPERATIONS' : 'YOUR ACCOUNTS'}</p><h1>{title}</h1>
@@ -206,6 +221,7 @@ export default function App() {
           </section>
           <History token={token} accounts={accounts} selected={selected} select={setSelected} version={version} open={setDetailId} compact />
         </>}
+        {page === 'activity' && !admin && <Reports token={token} accounts={accounts} selected={selected} version={version} />}
         {page === 'activity' && <History token={token} accounts={accounts} selected={selected} select={setSelected} version={version} open={setDetailId} />}
         {page === 'transfer' && <section className="panel payment-page"><div className="panel-heading"><h2>New transfer</h2><span className="muted small">USD</span></div>
           <div className="form-padding">{pending ? <p>Resolve the pending request above to continue.</p> : <PaymentForm token={token} key={selected} accounts={accounts} kind="transfer" source={selected} onReview={setReview} />}</div></section>}

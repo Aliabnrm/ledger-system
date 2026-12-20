@@ -22,7 +22,8 @@
     "demo:receipts": "node --env-file=.env --import tsx scripts/demo-auth.ts receipts",
     "build": "tsc --noEmit -p web/tsconfig.json && vite build web --config web/vite.config.ts",
     "demo:web": "node --env-file=.env --import tsx scripts/demo-web.ts",
-    "verify:ui": "npm run build && tsx scripts/verify-ui.ts"
+    "verify:ui": "npm run build && tsx scripts/verify-ui.ts",
+    "setup:documents": "python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-documents.txt"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

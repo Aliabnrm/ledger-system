@@ -1,3 +1,4 @@
+import { processDocument } from './documents.js';
 import pg from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
 import { processReceipt } from './receipts.js';
@@ -16,9 +17,11 @@ try {
     try {
       const result = await processReceipt(pool);
       if (result) console.log(JSON.stringify(result));
-      else await delay(500);
+      const document = await processDocument(pool);
+      if (document) console.log(JSON.stringify(document));
+      if (!result && !document) await delay(500);
     } catch {
-      console.error('Receipt worker database error. Retrying in 2 seconds.');
+      console.error('Worker database error. Retrying in 2 seconds.');
       await delay(2000);
     }
   }

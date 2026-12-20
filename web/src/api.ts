@@ -19,6 +19,8 @@ export function message(error: unknown) {
       recipient_unavailable: 'No active account found. Check the username or account ID.',
       cannot_save_recipient: 'Check the recipient and the limit of 100 saved accounts.',
       request_unavailable: 'This request is unavailable. Check its status before trying again.',
+      report_unavailable: 'Document unavailable. Check the account, month or file expiry.',
+      document_limit: 'You have reached the 100-file request limit. Try again after older jobs expire.',
       rate_limited: 'Too many attempts. Wait a minute and try again.',
       invalid_code: 'That code is invalid or expired. Request a new code.',
       username_taken: 'That username is taken. Try another with the same code.',

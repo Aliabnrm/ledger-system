@@ -1,3 +1,4 @@
+import { processDocument } from '../src/documents.js';
 import { processReceipt } from '../src/receipts.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -82,7 +83,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients', '014_documents']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -1199,5 +1200,90 @@ describe('recipients and payment requests', () => {
       }
       expect(await balances(a,b)).toEqual(['10000','0']);
     } finally { await close(); }
+  });
+});
+
+describe('notifications and reports', () => {
+  let pool: pg.Pool;
+  beforeEach(async () => {
+    pool = new pg.Pool({ connectionString: databaseUrl.href, options: '-c role=ledger_runtime' });
+    await owner.query("UPDATE ledger.receipt_outbox SET available_at='infinity' WHERE completed_at IS NULL");
+  });
+  afterEach(async () => { await pool.end(); });
+  const month = new Date().toISOString().slice(0,7);
+  const queue = async (wallet: string, period = month) =>
+    (await runtime.query('SELECT ledger.queue_document($1,$2,$3,NULL) AS id', [alice,wallet,period])).rows[0].id;
+  const read = async (id: string, format = 'csv') =>
+    (await runtime.query('SELECT ledger.download_document($1,$2,$3) AS data', [alice,id,format])).rows[0].data;
+
+  test('receipt replay notifies each participant once and read state remains private', async () => {
+    const payment = await transfer();
+    const job = (await runtime.query('SELECT * FROM ledger.claim_receipt()')).rows[0];
+    const ids = [job.event_id, job.claim_id];
+    for (let i=0; i<2; i++) await runtime.query('SELECT ledger.issue_receipt($1,$2)', ids);
+    const feed = async (actor: string) => (await runtime.query('SELECT ledger.inbox($1) AS result',[actor])).rows[0].result;
+    expect(await feed(alice)).toMatchObject({ unread: 1, items: [{ operationId: payment.id, direction: 'outgoing' }] });
+    expect(await feed(bob)).toMatchObject({ unread: 1, items: [{ direction: 'incoming' }] });
+    await runtime.query('SELECT ledger.mark_notifications($1,$2)',[alice,payment.id]);
+    expect((await feed(alice)).unread).toBe(0);
+    expect((await feed(bob)).unread).toBe(1);
+    const second = await open(alice);
+    await command(runtime,{ actor:alice, type:'transfer', source:a, destination:second, amount:'300' });
+    await processReceipt(pool);
+    expect((await feed(alice)).items.map((item: {direction:string}) => item.direction)).toEqual(['internal','outgoing']);
+    await runtime.query('SELECT ledger.mark_notifications($1,NULL)',[alice]);
+    expect((await feed(alice)).unread).toBe(0);
+  });
+
+  test('exports exact movements and reversals, omits rejections and protects files and receipts', async () => {
+    const api = buildApp(pool,[{ token:'alice',id:alice },{ token:'bob',id:bob },{ token:'admin',id:admin }],false);
+    const headers = { authorization:'Bearer alice' };
+    const create = (payload: object) => api.inject({ method:'POST',url:'/documents',headers,payload });
+    try {
+      const paid = await transfer('1201');
+      await transfer('90000');
+      await command(runtime,{ actor:admin,type:'reversal',original:paid.id,reason:'Correction' });
+      expect((await create({ operationId:paid.id })).statusCode).toBe(404);
+      await processReceipt(pool);
+      expect((await create({ accountId:b,month })).statusCode).toBe(404);
+      expect((await create({ accountId:a,month:'2026-13' })).statusCode).toBe(400);
+      const job = (await create({ accountId:a,month })).json().id;
+      expect(await queue(a)).toBe(job);
+      expect((await processDocument(pool))?.outcome).toBe('ready');
+      const url = '/documents/'+job+'/pdf';
+      expect((await api.inject({ url })).statusCode).toBe(401);
+      for (const name of ['bob','admin']) {
+        expect((await api.inject({ url,headers:{authorization:'Bearer '+name} })).statusCode).toBe(404);
+      }
+      const pdf = await api.inject({ url,headers });
+      expect(pdf.headers['cache-control']).toBe('no-store');
+      expect(pdf.rawPayload.subarray(0,5).toString()).toBe('%PDF-');
+      const rows = (await read(job)).toString().trim().split('\r\n').map((line:string) => line.split(',').slice(4));
+      expect(rows.slice(1)).toEqual([
+        ['opening','','','0.00'],['deposit','100.00','','100.00'],['transfer','','12.01','87.99'],
+        ['reversal','12.01','','100.00'],['closing','','','100.00'],
+      ]);
+      const receipt = (await create({ operationId:paid.id })).json().id;
+      expect((await processDocument(pool))?.outcome).toBe('ready');
+      expect((await read(receipt,'pdf')).subarray(0,5).toString()).toBe('%PDF-');
+      expect(await read(receipt)).toBeNull();
+      await owner.query('UPDATE ledger.documents SET expires_at=now() WHERE id=$1',[job]);
+      expect(await read(job)).toBeNull();
+    } finally { await api.close(); }
+  }, 15000);
+
+  test('stale worker cannot publish and a quiet month preserves cents above safe integer range', async () => {
+    const wallet = await open(alice);
+    await command(runtime,{actor:admin,type:'deposit',destination:wallet,amount:'9007199254740993'});
+    const id = await queue(wallet);
+    const claim = (await runtime.query('SELECT * FROM ledger.claim_document()')).rows[0];
+    await owner.query('UPDATE ledger.documents SET available_at=now() WHERE id=$1',[id]);
+    expect((await processDocument(pool))?.outcome).toBe('ready');
+    const stale = await runtime.query("SELECT ledger.finish_document($1,$2,NULL,NULL,'render_failed') AS ok",[id,claim.token]);
+    expect(stale.rows[0].ok).toBe(false);
+    expect((await read(id)).toString()).toContain('closing,,,90071992547409.93');
+    const empty = await queue(wallet,'2000-01');
+    expect((await processDocument(pool))?.outcome).toBe('ready');
+    expect((await read(empty)).toString().trim().split('\r\n')).toHaveLength(3);
   });
 });

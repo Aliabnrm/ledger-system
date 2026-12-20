@@ -1,3 +1,4 @@
+import { ReceiptFile } from './Reports';
 import { Destination, resolveRecipient, recipientName } from './Recipients';
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { ApiError, message, request } from './api';
@@ -196,7 +197,19 @@ export function OperationDetail({ token, id, user, refresh, close, reverse, insp
     void request<Detail>(token, '/operations/' + id, { signal: controller.signal }).then(setDetail).catch(error => {
       if (!controller.signal.aborted) setError(message(error));
     });
-    void request<{ receiptId: string }>(token, '/operations/' + id + '/receipt', { signal: controller.signal }).then(setReceipt).catch(() => {});
+    let timer: number;
+    async function checkReceipt(attempt = 0) {
+      try {
+        const issued = await request<{ receiptId: string }>(token, '/operations/' + id + '/receipt', { signal: controller.signal });
+        if (!controller.signal.aborted) setReceipt(issued);
+      } catch (e) {
+        if (!controller.signal.aborted && e instanceof ApiError && e.status === 404 && attempt < 5) {
+          timer = window.setTimeout(() => void checkReceipt(attempt + 1), 2000);
+        }
+      }
+    }
+    void checkReceipt();
+    controller.signal.addEventListener('abort', () => window.clearTimeout(timer));
     return () => controller.abort();
   }, [id, refresh]);
   return <Modal title="Transaction details" close={close}>
@@ -211,6 +224,7 @@ export function OperationDetail({ token, id, user, refresh, close, reverse, insp
         {detail.reason && <><dt>Reason</dt><dd>{detail.reason}</dd></>}
         <dt>Receipt</dt><dd className="break">{receipt?.receiptId ?? (detail.status === 'posted' ? 'Not available yet. Refresh to check.' : 'Not applicable')}</dd>
       </dl>
+      {receipt && user.role === 'customer' && <ReceiptFile token={token} operationId={id} />}
       {detail.originalId && <button className="secondary" onClick={() => inspect(detail.originalId!)}>View original payment</button>}
       {detail.reversalId && <button className="secondary" onClick={() => inspect(detail.reversalId!)}>View linked reversal</button>}
       <h3>Visible ledger entries</h3>

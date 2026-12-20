@@ -1,3 +1,5 @@
+import { processReceipt } from '../src/receipts.js';
+import { processDocument } from '../src/documents.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { chromium, expect, type Page } from '@playwright/test';
@@ -242,6 +244,40 @@ try {
   await expect(bob.locator('canvas')).toHaveCount(0);
   await button(bob, 'Overview').click();
   await expect(bob.getByTestId('total-balance')).toHaveText('$17.34');
+  while (await processReceipt(pool)) { /* drain the isolated demo queue */ }
+  await bob.getByRole('button', { name: /^Notifications/ }).click();
+  await expect(bob.locator('.notification.unread')).toHaveCount(4);
+  await bob.locator('.notification').filter({ hasText: '$12.34' }).click();
+  await button(bob, 'Prepare receipt PDF').click();
+  await expect(bob.getByText('Preparing files…')).toBeVisible();
+  expect((await processDocument(pool))?.outcome).toBe('ready');
+  const receiptDownload = bob.waitForEvent('download');
+  await button(bob, 'Download PDF').click();
+  await (await receiptDownload).saveAs('work/receipt.pdf');
+  await button(bob, 'Close dialog').click();
+  await bob.getByRole('button', { name: /^Notifications/ }).click();
+  await button(bob, 'Mark all as read').click();
+  await expect(bob.locator('.notification.unread')).toHaveCount(0);
+  await button(bob, 'Close dialog').click();
+  await button(bob, 'Activity').click();
+  await button(bob, 'Prepare statement').click();
+  await expect(bob.getByText('Preparing files…')).toBeVisible();
+  expect((await processDocument(pool))?.outcome).toBe('ready');
+  const statement = bob.locator('.report-item').filter({ hasText: 'Download CSV' });
+  await expect(statement).toBeVisible();
+  for (const format of ['PDF','CSV']) {
+    const download = bob.waitForEvent('download');
+    await statement.getByRole('button', { name: 'Download ' + format }).click();
+    await (await download).saveAs('work/statement.' + format.toLowerCase());
+  }
+  expect(await readFile('work/statement.csv','utf8')).toContain('closing,,,17.34');
+  for (const file of ['receipt','statement']) {
+    expect((await readFile('work/' + file + '.pdf')).subarray(0,5).toString()).toBe('%PDF-');
+  }
+  await bob.screenshot({ path: 'work/ui-reports.png', fullPage: true });
+  expect(await bob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const reportsAccess = await new AxeBuilder({ page: bob }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  expect(reportsAccess.violations, JSON.stringify(reportsAccess.violations)).toEqual([]);
   await bob.getByRole('button', { name: 'Sign out', exact: true }).filter({ visible: true }).click();
   await expect(bob.getByRole('heading', { name: 'Sign in to Ledger' })).toBeVisible();
   await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin')");
@@ -281,7 +317,7 @@ try {
   await expect(bob.getByLabel('Display name')).toHaveValue('Taylor');
   expect(issues).toEqual([]);
   expect((await owner.query('SELECT ledger.reconciliation_count() AS count')).rows[0].count).toBe(0);
-  console.log('Browser checks passed: saved recipients, QR round trip, link sign-in, request recovery, dashboard charts, month selection, drill-down, signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
+  console.log('Browser checks passed: inbox, PDF and CSV downloads, saved recipients, QR round trip, link sign-in, request recovery, dashboard charts, month selection, drill-down, signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
 } finally {
   await browser?.close();
   await app.close();

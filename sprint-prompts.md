@@ -80,3 +80,12 @@ review the destination, save it privately and send again. Let a second customer 
 fixed USD request and share a link or QR. Require explicit confirmation and reuse existing
 posting, recovery and audit paths. Test two competing payers, replay after a lost response,
 unauthorized access, tampering, expiry, cancellation, suspended accounts and QR decoding.
+
+## Sprint 11 · Notifications and financial documents
+
+Apply the shared engineering prompt. Give each participant one private notification for
+each newly issued receipt, including self-transfers. Make read state durable and link to
+transaction details. Provide downloadable receipts and matched PDF/CSV statements per
+wallet and UTC month. Keep rendering off the posting path, authorize every download,
+and test duplicate delivery, stale jobs, privacy, exact cents, empty periods, reversals
+and actual browser downloads. Inspect rendered PDFs before handoff.

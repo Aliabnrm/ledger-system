@@ -2,7 +2,25 @@
 
 This learning project contains a PostgreSQL ledger and a Fastify API for opening accounts, reading balances, and transferring money. The API accepts password sessions and listens on 127.0.0.1. Explicit demo mode also supports Alice’s original demo token. Administrators can fund accounts and change their status.
 
-[Engineering prompts for all ten sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+[Engineering prompts for all eleven sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+
+## Sprint 11 · Notifications and documents
+
+The worker and integration tests need Python 3.11+ with ReportLab. After npm ci, run
+`npm run setup:documents` once per checkout. For an existing Sprint 10 demo run
+`npm run demo:web`, `npm run build`, then restart both `npm start` and `npm run worker`.
+Use the [operations guide](operations.md#notification-and-document-worker) for other installations.
+
+1. Send a simulated $10 as Alice. Open Notifications as Bob after receipt issuance.
+   Click the incoming transfer to mark it read and inspect its ledger entries.
+2. Choose **Prepare receipt PDF** and wait for **Download PDF**. Older issued receipts
+   are available from transaction details even if they predate notifications.
+3. Open **Activity**, select the same wallet and UTC month, and choose **Prepare statement**.
+   Download PDF and CSV. Check that opening plus credits minus debits equals closing.
+   Current-month reports are snapshots. Prepare a new statement to include later payments.
+
+Files are private for 24 hours. Monthly statements include posted entries only, up to
+5,000 per wallet per month. See [the API contract](sprint-plan.md#sprint-11--notifications-receipts-and-monthly-reports).
 
 ## Sprint 10 · Send and request money
 
@@ -87,7 +105,7 @@ Use Change account status in Overview for suspension and reactivation. Add funds
 TEST_DATABASE_URL="postgresql://$(id -un)@127.0.0.1:55440/postgres" npm run verify:ui
 ```
 
-The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing Sprint 6 installations need migrations 010 through 013 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
+The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing Sprint 6 installations need migrations 010 through 014 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
 
 See [the UI structure and design system](web/DESIGN.md) and [ADR-09](system-design.md#adr-09--same-origin-react-interface-and-durable-client-intent). Browser verification covers the tested paths. Independent human review remains pending.
 
@@ -157,7 +175,7 @@ The walkthrough upgrades an existing demo database if needed and starts its own 
 | GET /accounts/{id} | Returns the balance in cents. Private and missing accounts both return 404. |
 | DELETE /sessions/current | Revokes the supplied session and returns 204. Reusing it returns 401. |
 
-Upgrade an older installation through migration 013 before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Self-service enrollment always creates a customer.
+Upgrade an older installation through migration 014 before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Self-service enrollment always creates a customer.
 
 ## Walk through an account
 

@@ -120,3 +120,35 @@ receipt event and terminal request state share one database transaction. Usernam
 is exact and throttled, but lets signed-in customers discover active accounts. Before a
 public rollout review discoverability preferences, proxy log redaction, shared limits and
 the public HTTPS origin. Local links cannot reach a different device.
+
+## Notification and document worker
+
+Apply db/014_documents.sql once after 013 as the owner. For the Desktop demo, demo:web
+applies it. Use Python 3.11+ and npm run setup:documents in each checkout before tests,
+browser checks or running the worker. DOCUMENT_PYTHON can point to an equivalent Python
+executable with the pinned requirements. Rebuild the UI and restart API and worker.
+The existing worker now alternates receipt and document processing. A stopped worker
+delays both. Existing issued receipts do not produce a notification on migration.
+
+POST /documents with {"accountId":"<owned UUID>","month":"2026-12"} or
+{"operationId":"<posted UUID>"} returns 202 and a job ID. GET /documents shows
+pending, ready or failed. GET /documents/<id>/pdf and /csv require the requesting
+customer session. CSV is available for statements only. No bearer tokens in URLs.
+Use POST /notifications/read with {} to mark the entire inbox read, including
+older items outside the latest 50.
+
+Each customer may have 100 nonexpired jobs. Output expires 24 hours after request.
+The worker deletes expired records in batches. Expiration cannot retract files already
+downloaded or remove backups. A 60-second lease protects each attempt. Rendering is
+limited to 30 seconds and 12 MiB of encoded output. Check the Python installation on
+render_failed. Explicit errors retry after five seconds up to three attempts. Crashes
+recover on lease expiry. After a terminal failure, request a new file. A too_many_rows
+failure means the selected period exceeds 5,000 entries. No partial export is served.
+The CSV uses decimal USD with separate debit and credit fields. Preserve numeric text on
+import into spreadsheets with limited decimal precision. The PDF includes a snapshot
+timestamp and repeats overall totals on each page.
+
+For rollback restore the previous worker, API and UI together. Keep the tables and
+receipt trigger to preserve events. Pending jobs resume after redeploying this version.
+Monitor storage during rollback since expiry cleanup pauses. Independent review pending.
+Trace a stale worker token through finish_document and verify owner checks on downloads.

@@ -134,3 +134,12 @@ POST /payment-requests creates a request using a client UUID, accountId and amou
 GET /payment-requests lists recent requests. GET /payment-requests/:id previews a shared
 request. DELETE cancels it. POST /payment-requests/:id/pay requires a sourceAccountId
 and Idempotency-Key. One successful transfer closes a request permanently.
+
+## Sprint 11 · Notifications, receipts and monthly reports
+
+GET /notifications lists the latest 50 customer alerts. POST /notifications/read accepts
+an operationId or an empty object for all. POST /documents accepts either operationId for
+an issued receipt, or accountId and month (YYYY-MM) for both statement formats.
+GET /documents lists recent jobs. GET /documents/:id/:format retrieves a ready PDF or CSV.
+Only the customer who requested a job can access it. Monthly statements show posted ledger
+movements, opening balance, credits, debits and closing balance. No silent truncation.

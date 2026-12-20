@@ -1,0 +1,15 @@
+.notification, .report-form, .file-buttons { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.notification { color: var(--ink); background: #f6f8f8; padding: 16px; border-radius: 10px; text-align: left; justify-content: space-between; overflow-wrap: anywhere; }
+.notification.unread { background: #e9f5ef; border-left: 4px solid var(--primary); }
+.notification:hover { outline: 1px solid var(--primary); }
+.notification small { display: block; color: var(--muted); margin-top: 4px; }
+.report-form { align-items: flex-end; }
+.report-form label { flex: 1 1 160px; min-width: 0; }
+.report-list { max-height: 370px; overflow: auto; }
+.report-item { flex-wrap: wrap; border-top: 1px solid var(--line); padding: 14px 6px; }
+.file-buttons .secondary { font-size: 12px; padding: 9px 12px; }
+@media (max-width: 760px) {
+  .topbar:has(.inbox-button) > span:first-child { display: none; }
+  .topbar:has(.inbox-button) .topbar-user { justify-content: space-between; width: 100%; flex-wrap: wrap; }
+  .topbar:has(.inbox-button) { height: auto; min-height: 50px; }
+}
