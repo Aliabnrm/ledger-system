@@ -66,6 +66,9 @@ def receipt(page, data):
         ("Journal ID", data["journalId"]),
         ("Receipt issued", utc(data["issuedAt"]).strftime("%d %b %Y   %H:%M:%S UTC")),
     ]
+    if int(data.get("feeCents", 0)):
+        total = int(data["amountCents"]) + int(data["feeCents"])
+        fields.append(("Sender fee", "$" + dollars(data["feeCents"]) + "   /   Total debit $" + dollars(str(total))))
     if data["originalId"]:
         fields.append(("Original payment", data["originalId"]))
     for index, (key, value) in enumerate(fields):
@@ -75,7 +78,7 @@ def receipt(page, data):
         page.line(38, HEIGHT-y-17, 557, HEIGHT-y-17)
     box(page, 38, 682, 519, 64)
     text(page, 55, 707, "About this record", 11, GREEN, True)
-    text(page, 55, 726, "This receipt confirms a posting. Any later reversal has its own record.", 10)
+    text(page, 55, 726, "This receipt confirms a posting. Any later refund or reversal has its own record.", 10)
     page.showPage()
 
 

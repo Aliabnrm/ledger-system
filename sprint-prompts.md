@@ -105,3 +105,12 @@ recipient, who plays the merchant in the simulation. Show posted, held and avail
 balances. Protect all debit paths in PostgreSQL. Verify expiry, authorization replay,
 concurrent capture and cancellation, other active holds, suspension, reversal and
 statement integrity. Test both participants in a browser before handoff.
+
+## Sprint 14 · Complete Phase 2 financial controls
+
+Build recipient-initiated partial and full refunds, transparent transfer fees and daily
+limits for the USD simulator. Keep PostgreSQL authoritative for pricing, ownership,
+locking, replay and balanced posting. Use a new migration. Preserve prior activity.
+Show fees before confirmation, remaining daily capacity and refundable principal.
+Test competing refunds, reversals, spending at the limit, holds, retries, permissions,
+statements and accessible browser flows. Verify the Desktop upgrade without moving funds.

@@ -153,7 +153,7 @@ try {
   await alice.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(alice.getByTestId('total-balance')).toHaveText('$100.00');
   await expect(alice.getByTestId('money-in')).toHaveText('$130.00');
-  await expect(alice.getByText('Returned to you by reversal · $30.00')).toBeVisible();
+  await expect(alice.getByText('Returned to you · $30.00')).toBeVisible();
   await admin.getByRole('button', { name: 'Operations', exact: true }).click();
   await expect(admin.getByRole('heading', { name: 'Balances match the ledger' })).toBeVisible();
   await expect(admin.getByRole('heading', { name: 'Audit trail', exact: true })).toBeVisible();
@@ -177,7 +177,7 @@ try {
   }, accounts.alice);
   expect(denied).toBe(404);
   expect(await bob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await expect(bob.getByText('Returned to senders by reversal · $30.00')).toBeVisible();
+  await expect(bob.getByText('Returned to senders · $30.00')).toBeVisible();
   await bob.getByRole('button', { name: 'Balance', exact: true }).click();
   await bob.getByRole('group', { name: 'Inspect month' }).getByRole('button').first().click();
   await expect(bob.getByTestId('money-in')).toHaveText('$0.00');
@@ -384,6 +384,31 @@ try {
   await expect(alice.locator('.hold-item .cancelled')).toHaveCount(1);
   await button(alice,'Overview').click();
   await expect(alice.getByTestId('available-balance')).toHaveText('$60.00');
+  // Verify the recipient can only return the outstanding principal.
+  await bob.locator('.activity-rows tr').filter({ hasText: '$30.00' }).getByRole('button',{name:'View'}).first().click();
+  await button(bob,'Issue refund').click();
+  await bob.getByLabel('Amount in USD',{exact:true}).fill('30.01');
+  await bob.getByLabel('Reason').fill('Returned item');
+  await button(bob,'Review refund').click();
+  await expect(bob.getByRole('dialog')).toContainText('Enter no more');
+  await bob.getByLabel('Amount in USD',{exact:true}).fill('7.50');
+  await button(bob,'Review refund').click();
+  await button(bob,'Confirm refund').click();
+  await button(bob,'View original payment').click();
+  await expect(bob.getByRole('dialog')).toContainText('$22.50');
+  await button(bob,'Close dialog').click();
+  await expect(bob.getByTestId('total-balance')).toHaveText('$37.50');
+  await button(alice,'Refresh').click();
+  await expect(alice.getByTestId('total-balance')).toHaveText('$67.50');
+  await button(alice,'Send money ↗').click();
+  await alice.getByLabel('To account',{exact:true}).fill('@bob');
+  await alice.getByLabel('Amount in USD',{exact:true}).fill('200.00');
+  await button(alice,'Review transfer').click();
+  await expect(alice.getByRole('dialog')).toContainText('$201.00');
+  await expect(alice.getByRole('dialog')).toContainText('Daily limit left');
+  const costAccess = await new AxeBuilder({ page:alice }).withTags(['wcag2a','wcag2aa']).analyze();
+  expect(costAccess.violations,JSON.stringify(costAccess.violations)).toEqual([]);
+  await button(alice,'Close dialog').click();
   await bob.getByRole('button', { name: 'Sign out', exact: true }).filter({ visible: true }).click();
   await expect(bob.getByRole('heading', { name: 'Sign in to Ledger' })).toBeVisible();
   await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin')");
@@ -423,7 +448,7 @@ try {
   await expect(bob.getByLabel('Display name')).toHaveValue('Taylor');
   expect(issues).toEqual([]);
   expect((await owner.query('SELECT ledger.reconciliation_count() AS count')).rows[0].count).toBe(0);
-  console.log('Browser checks passed: holds, capture recovery, release, schedule recovery, reminders, controls, execution, inbox, PDF and CSV downloads, saved recipients, QR round trip, link sign-in, request recovery, dashboard charts, month selection, drill-down, signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
+  console.log('Browser checks passed: fee review, partial refund, daily allowance, holds, capture recovery, release, schedule recovery, reminders, controls, execution, inbox, PDF and CSV downloads, saved recipients, QR round trip, link sign-in, request recovery, dashboard charts, month selection, drill-down, signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
 } finally {
   await browser?.close();
   await app.close();

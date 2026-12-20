@@ -1,3 +1,4 @@
+import { PaymentCost } from './Finance';
 import { Holds, HoldReview } from './Holds';
 import { Schedules, scheduleTime } from './Schedules';
 import { useNotifications, InboxList, Reports } from './Reports';
@@ -14,7 +15,7 @@ import { money, shortId } from './money';
 import type { Account, Detail, Hold, Intent, User } from './types';
 
 type Page = 'overview' | 'activity' | 'transfer' | 'operations' | 'requests' | 'schedules' | 'holds';
-type Action = 'transfer' | 'deposit' | 'reversal' | 'status' | null;
+type Action = 'transfer' | 'deposit' | 'reversal' | 'refund' | 'status' | null;
 type PaymentReply = { id: string; outcome: string; rejectionCode: string | null };
 const pendingKey = (user: User) => 'ledger.intent.' + user.id;
 function loadIntent(user: User): Intent | null {
@@ -249,8 +250,9 @@ export default function App() {
       </main>
     </div>
     {detailId && <OperationDetail key={detailId} token={token} id={detailId} user={user} refresh={version} close={() => setDetailId(null)} inspect={setDetailId}
+      refund={detail => { setDetailId(null); setOriginal(detail); begin('refund'); }}
       reverse={detail => { setDetailId(null); setOriginal(detail); begin('reversal'); }} />}
-    {action && !review && <Modal title={action === 'status' ? 'Account status' : action === 'deposit' ? 'Add simulated funds' : action === 'reversal' ? 'Reverse transfer' : 'Send money'}
+    {action && !review && <Modal title={action === 'status' ? 'Account status' : action === 'deposit' ? 'Add simulated funds' : action === 'refund' ? 'Issue refund' : action === 'reversal' ? 'Reverse transfer' : 'Send money'}
       close={() => !busy && setAction(null)}>
       {error && <p role="alert" className="alert error">{error}</p>}
       {action === 'status' ? <form className="stack" onSubmit={setStatus}>
@@ -266,6 +268,7 @@ export default function App() {
       saved={updated => { setUser(updated); setShowProfile(false); setNotice('Profile saved.'); }} />}
     {review && <Modal title={review.path.startsWith('/holds') ? 'Review hold' : review.path === '/schedules' ? 'Review schedule' : 'Review payment'} close={() => setReview(null)}>
       <div className="stack"><p className="review-amount">{review.description}</p>
+        <PaymentCost intent={review} accounts={accounts} />
         {review.body.sourceAccountId && <><span className="muted small">From</span><code className="break">{review.body.sourceAccountId}</code></>}
         {review.recipient && <>
           <span className="muted small">Recipient account</span><code className="break">{review.recipient.accountId}</code>
@@ -281,7 +284,7 @@ export default function App() {
         </> : <p className="small muted">Confirm the details before posting. A retry of this request will reuse its original payment key.</p>}
         <button className="primary" disabled={busy} onClick={() => void execute(review)}>{review.path === '/holds' ? 'Authorize hold'
           : review.path.endsWith('/capture') ? 'Confirm capture' : review.path.endsWith('/cancel') ? 'Confirm release'
-          : review.path === '/schedules' ? 'Confirm schedule' : 'Confirm payment'}</button>
+          : review.path.endsWith('/refunds') ? 'Confirm refund' : review.path === '/schedules' ? 'Confirm schedule' : 'Confirm payment'}</button>
         <button className="secondary" onClick={() => setReview(null)}>Back to edit</button>
       </div>
     </Modal>}

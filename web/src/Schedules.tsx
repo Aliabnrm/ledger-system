@@ -9,7 +9,7 @@ import './schedules.css';
 
 type Schedule = {
   id: string; version: number; state: 'active'|'paused'|'cancelled'|'completed'|'failed'|'expired';
-  amountCents: string; recipient: Recipient; sourceAccountId: string;
+  amountCents: string; feeCents: string; recipient: Recipient; sourceAccountId: string;
   firstAt: string; nextAt: string | null; frequency: string;
   lastRun: null | { dueAt: string; outcome: string; operationId: string | null; reason: string | null };
 };
@@ -105,6 +105,7 @@ export function Schedules({ token, accounts, selected, onReview, blocked, open, 
         const elapsed = plan.state === 'paused' && plan.frequency === 'once' && Date.parse(plan.firstAt) <= Date.now();
         return <article className="schedule-card stack" key={plan.id}>
           <div className="split"><strong>{money(plan.amountCents)}</strong><Status value={plan.state} /></div>
+          {plan.feeCents !== '0' && <p className="small muted">Sender fee · {money(plan.feeCents)} per payment</p>}
           <p className="break">To {recipientName(plan.recipient)} · {shortId(plan.recipient.accountId)}</p>
           <p className="small muted capitalize">{plan.frequency} · From {shortId(plan.sourceAccountId)}</p>
           {plan.nextAt && <p className="small">{plan.state === 'paused' ? 'Paused date' : 'Next payment'}<br />{scheduleTime(plan.nextAt)}</p>}

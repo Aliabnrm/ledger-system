@@ -12,7 +12,7 @@ const { Client } = pg;
 type ClientType = InstanceType<typeof Client>;
 type Result = { id: string; outcome: 'posted' | 'rejected'; rejection_code: string | null };
 type Command = {
-  actor: string; key?: string; type: 'deposit' | 'transfer' | 'reversal';
+  actor: string; key?: string; type: 'deposit' | 'transfer' | 'reversal' | 'refund';
   source?: string; destination?: string; amount?: string; original?: string; reason?: string;
 };
 const rootUrl = process.env.TEST_DATABASE_URL;
@@ -83,7 +83,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients', '014_documents', '015_schedules', '016_holds']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients', '014_documents', '015_schedules', '016_holds', '017_finance']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -1235,6 +1235,25 @@ describe('notifications and reports', () => {
     expect((await feed(alice)).unread).toBe(0);
   });
 
+  test('fee receipt, monthly debit and partial refund agree with the customer balance', async () => {
+    await command(runtime,{ actor:admin,type:'deposit',destination:a,amount:'20000' });
+    await processReceipt(pool);
+    const paid = await transfer('20000');
+    await processReceipt(pool);
+    const receipt = (await runtime.query('SELECT ledger.read_receipt($1,$2) AS data',[alice,paid.id])).rows[0].data;
+    expect(receipt).toMatchObject({amountCents:'20000',feeCents:'100'});
+    const pdf = (await runtime.query('SELECT ledger.queue_document($1,NULL,NULL,$2) AS id',[alice,paid.id])).rows[0].id;
+    expect((await processDocument(pool))?.outcome).toBe('ready');
+    expect((await read(pdf,'pdf')).subarray(0,5).toString()).toBe('%PDF-');
+    await command(runtime,{actor:bob,type:'refund',original:paid.id,amount:'505',reason:'Adjustment'});
+    const job = await queue(a);
+    expect((await processDocument(pool))?.outcome).toBe('ready');
+    const csv = (await read(job)).toString();
+    expect(csv).toContain('transfer,,201.00,99.00');
+    expect(csv).toContain('refund,5.05,,104.05');
+    expect(await balances(a,b)).toEqual(['10405','19495']);
+  });
+
   test('exports exact movements and reversals, omits rejections and protects files and receipts', async () => {
     const api = buildApp(pool,[{ token:'alice',id:alice },{ token:'bob',id:bob },{ token:'admin',id:admin }],false);
     const headers = { authorization:'Bearer alice' };
@@ -1560,5 +1579,145 @@ describe('payment holds', () => {
     await owner.query("UPDATE ledger.schedules SET next_at=now()-interval '1 second' WHERE id=$1",[id]);
     expect((await runtime.query('SELECT ledger.run_schedule() AS run')).rows[0].run.outcome).toBe('rejected');
     expect(await balances(a,b)).toEqual(['5000','5000']);
+  });
+});
+
+describe('Phase 2 financial controls', () => {
+  const fund = (amount: string) => command(runtime, { actor: admin, type: 'deposit', destination: a, amount });
+  const refund = (original: string, amount: string, db = runtime) =>
+    command(db, { actor: bob, type: 'refund', original, amount, reason: 'Returned item' });
+  const dashboard = async () =>
+    (await runtime.query('SELECT ledger.customer_dashboard($1) AS data', [alice])).rows[0].data;
+
+  test('only the recipient can return principal, with immutable retries and linked history', async () => {
+    const pool = new pg.Pool({ connectionString: databaseUrl.href, options: '-c role=ledger_runtime' });
+    const app = buildApp(pool, [{ token: 'alice', id: alice }, { token: 'bob', id: bob }], false);
+    try {
+      const original = (await transfer()).id;
+      const post = (token: string, amountCents: string, key = randomUUID(), reason = 'Return') =>
+        app.inject({ method: 'POST', url: '/transfers/' + original + '/refunds',
+          headers: { authorization: 'Bearer ' + token, 'idempotency-key': key }, payload: { amountCents, reason } });
+      expect((await post('alice', '10')).statusCode).toBe(403);
+      expect((await post('bob', '0')).statusCode).toBe(400);
+      expect((await post('bob', '1', randomUUID(), ' ')).statusCode).toBe(400);
+      const key = randomUUID();
+      const first = await post('bob', '1099', key);
+      expect(first.statusCode).toBe(201);
+      expect((await post('bob', '1099', key)).json()).toEqual(first.json());
+      expect((await post('bob', '1100', key)).statusCode).toBe(409);
+      expect((await post('bob', '1902')).json().rejectionCode).toBe('refund_exceeds_remaining');
+      expect((await post('bob', '1901')).statusCode).toBe(201);
+      expect(await balances(a,b)).toEqual(['10000','0']);
+      const history = await app.inject({ url: '/accounts/' + a + '/operations?type=refund', headers: { authorization: 'Bearer alice' } });
+      expect(history.json().operations.filter((op: {originalId: string}) => op.originalId === original)).toHaveLength(2);
+      expect((await dashboard()).months.at(-1).returnedCents).toBe('3000');
+    } finally { await app.close(); await pool.end(); }
+  });
+
+  test('a waiting refund sees the committed amount even when extra funds exist', async () => {
+    const original = (await transfer()).id;
+    await transfer();
+    const first = await client(true), second = await client(true);
+    await first.query('BEGIN');
+    expect((await refund(original, '2000', first)).outcome).toBe('posted');
+    const waiting = refund(original, '2000', second);
+    await waitUntilBlocked(second,first);
+    await first.query('COMMIT');
+    expect((await waiting).rejection_code).toBe('refund_exceeds_remaining');
+    expect((await command(runtime,{actor:admin,type:'reversal',original,reason:'Correction'})).rejection_code).toBe('refund_exists');
+    expect(await balances(a,b)).toEqual(['6000','4000']);
+  });
+
+  test('a concurrent reversal and refund cannot both post', async () => {
+    const original = (await transfer()).id;
+    await transfer();
+    const db = await client(true);
+    const results = await Promise.all([refund(original,'1500'),
+      command(db,{actor:admin,type:'reversal',original,reason:'Correction'})]);
+    expect(results.filter(x => x.outcome==='posted')).toHaveLength(1);
+    expect(['refund_exists','already_reversed']).toContain(results.find(x => x.outcome==='rejected')?.rejection_code);
+  });
+
+  test('scheduled payments and requests use the same allowance and preserve previously agreed fees', async () => {
+    await fund('600000');
+    for (const legacy of [false,true]) {
+      const id = randomUUID();
+      const { rows } = await runtime.query(`SELECT ledger.create_schedule($1,$2,$3,$4,20000,
+        now()+interval '1 hour','once') AS card`,[alice,id,a,b]);
+      expect(rows[0].card.feeCents).toBe('100');
+      await owner.query(`UPDATE ledger.schedules SET next_at=now()-interval '1 second',
+        fee_cents=CASE WHEN $2 THEN 0 ELSE fee_cents END WHERE id=$1`,[id,legacy]);
+      expect((await runtime.query('SELECT ledger.run_schedule() AS run')).rows[0].run.outcome).toBe('posted');
+    }
+    expect(await balances(a,b)).toEqual(['569900','40000']);
+    const request = randomUUID();
+    await runtime.query('SELECT ledger.create_request($1,$2,$3,20000)',[bob,request,b]);
+    await runtime.query("SELECT ledger.pay_request($1,'paid',$2,$3)",[alice,request,a]);
+    expect(await balances(a,b)).toEqual(['549800','60000']);
+    expect((await dashboard()).accounts[0].dailyRemainingCents).toBe('440000');
+    expect((await transfer('440001')).rejection_code).toBe('daily_limit_exceeded');
+  });
+
+  test('a rollback restores daily capacity and the runtime cannot supply its own fee', async () => {
+    await fund('20000');
+    const db = await client(true);
+    await db.query('BEGIN');
+    await transfer('20000',randomUUID(),db);
+    await db.query('ROLLBACK');
+    expect((await dashboard()).accounts[0].dailyRemainingCents).toBe('500000');
+    expect(await balances(a,b)).toEqual(['30000','0']);
+    await expect(runtime.query(`SELECT ledger.post_priced_operation($1,'override','transfer',$2,$3,
+      20000,NULL,NULL,'USD',NULL,0)`,[alice,a,b])).rejects.toMatchObject({code:'42501'});
+  });
+
+  test('the fee threshold is inclusive and the three entries reconcile after replay and refund', async () => {
+    await fund('29999');
+    expect((await transfer('19999')).outcome).toBe('posted');
+    expect((await transfer('20000')).rejection_code).toBe('insufficient_funds');
+    await fund('100');
+    const key = randomUUID();
+    const paid = await transfer('20000',key);
+    expect(await transfer('20000',key)).toEqual(paid);
+    expect(await balances(a,b)).toEqual(['0','39999']);
+    const entries = await owner.query(`SELECT e.side,e.amount_cents,l.kind FROM ledger.entries e
+      JOIN ledger.journals j ON j.id=e.journal_id JOIN ledger.ledger_accounts l ON l.id=e.ledger_account_id
+      WHERE j.operation_id=$1 ORDER BY e.amount_cents`,[paid.id]);
+    expect(entries.rows).toEqual([
+      {side:'credit',amount_cents:'100',kind:'fee_revenue'},
+      {side:'credit',amount_cents:'20000',kind:'customer_liability'},
+      {side:'debit',amount_cents:'20100',kind:'customer_liability'},
+    ]);
+    expect((await refund(paid.id,'20000')).outcome).toBe('posted');
+    expect(await balances(a,b)).toEqual(['20000','19999']);
+    expect((await dashboard()).accounts[0].dailyRemainingCents).toBe('460001');
+  });
+
+  test('holds reserve the fee once, capture uses the daily limit and rejected captures leave holds intact', async () => {
+    await fund('600000');
+    const reserve = async () => (await runtime.query('SELECT ledger.authorize_hold($1,$2,$3,$4,20000) AS h',
+      [alice,randomUUID(),a,b])).rows[0].h;
+    const capture = async (id: string) => (await runtime.query("SELECT ledger.finish_hold($1,$2,'capture',$3) AS h",
+      [bob,id,randomUUID()])).rows[0].h;
+    const hold = await reserve();
+    expect(hold.feeCents).toBe('100');
+    expect((await dashboard()).accounts[0].heldCents).toBe('20100');
+    expect((await capture(hold.id)).state).toBe('captured');
+    expect(await balances(a,b)).toEqual(['589900','20000']);
+    expect((await transfer('480000')).outcome).toBe('posted');
+    expect((await capture((await reserve()).id)).error).toBe('daily_limit_exceeded');
+    expect((await dashboard()).accounts[0]).toMatchObject({heldCents:'20100',dailyRemainingCents:'0'});
+  });
+
+  test('concurrent transfers share one allowance, with a new UTC day at midnight', async () => {
+    await fund('900000');
+    const other = await client(true);
+    const payments = await Promise.all([transfer('300000'),transfer('300000',randomUUID(),other)]);
+    expect(payments.map(r=>r.rejection_code)).toContain('daily_limit_exceeded');
+    expect((await transfer('200000')).outcome).toBe('posted');
+    expect((await transfer('1')).rejection_code).toBe('daily_limit_exceeded');
+    expect(await balances(a,b)).toEqual(['409800','500000']);
+    const next = await owner.query(`SELECT ledger.daily_remaining($1,
+      (date_trunc('day',now() AT TIME ZONE 'UTC')+interval '1 day') AT TIME ZONE 'UTC') AS remaining`,[a]);
+    expect(next.rows[0].remaining).toBe('500000');
   });
 });

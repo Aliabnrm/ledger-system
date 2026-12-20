@@ -105,7 +105,7 @@ export function Requests({ token, accounts, selected, version, blocked, onReview
     event.preventDefault();
     if (!card || blocked || card.mine || card.status !== 'open') return;
     const sourceAccountId = String(new FormData(event.currentTarget).get('source'));
-    onReview({ path: path + '/' + card.id + '/pay', key: crypto.randomUUID(), body: { sourceAccountId },
+    onReview({ requestAmountCents: card.amountCents, path: path + '/' + card.id + '/pay', key: crypto.randomUUID(), body: { sourceAccountId },
       recipient: { accountId: card.accountId, username: card.username },
       description: 'Pay ' + money(card.amountCents) + ' to ' + recipientName(card) });
   }

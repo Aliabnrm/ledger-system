@@ -81,3 +81,11 @@ balances. Holds uses the same recipient resolution and review dialog as transfer
 The page checks for changes every ten seconds. Both parties see cancellation controls.
 Only the destination owner sees capture. The server independently enforces access.
 A pending intent preserves the authorization UUID or capture key through a tab reload.
+
+## Fees and refunds
+
+Use the payment review dialog for the sender fee, total debit or reservation and
+remaining daily limit. Read the pricing rules from the customer dashboard. Show
+the sender's full debit in Activity and itemize the fee in transaction details.
+Offer Issue refund on eligible incoming transfers. Show the remaining principal,
+collect a reason, confirm the amount and link back to the original payment.

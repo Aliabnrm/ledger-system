@@ -2,7 +2,24 @@
 
 This learning project contains a PostgreSQL ledger and a Fastify API for opening accounts, reading balances, and transferring money. The API accepts password sessions and listens on 127.0.0.1. Explicit demo mode also supports Alice’s original demo token. Administrators can fund accounts and change their status.
 
-[Engineering prompts for all thirteen sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+[Engineering prompts for all fourteen sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+
+## Sprint 14 · Phase 2 financial features
+
+For the existing local demo, follow the [upgrade guide](operations.md#phase-2-upgrade).
+Use simulated USD only.
+
+1. Send $30 from Alice to Bob. With $100 and $0 at the start, they now have $70 and $30.
+2. As Bob, open **Activity → View** on the incoming transfer. Choose **Issue refund**,
+   enter $10 and a reason, then review and confirm. Follow **View original payment**.
+   The original remains $30 with $20 refundable. Alice has $80 and Bob has $20.
+3. Try to refund $20.01. Both the form and the database enforce the remaining amount.
+4. As Alice, review a $200 transfer. The review shows $201 including a $1 sender fee.
+   Close the review to avoid a debit. To post it, first use the admin demo to add funds.
+5. Check **Overview → Your accounts**. Sending $30 consumes $30 of the $5,000 UTC
+   daily limit, even after a refund. The allowance is separate from available cash.
+
+See [ADR-16](system-design.md#adr-16--fees-refunds-and-daily-limits) for accounting rules.
 
 ## Sprint 13 · Authorize and capture a payment
 
@@ -140,7 +157,7 @@ Use Change account status in Overview for suspension and reactivation. Add funds
 TEST_DATABASE_URL="postgresql://$(id -un)@127.0.0.1:55440/postgres" npm run verify:ui
 ```
 
-The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing Sprint 6 installations need migrations 010 through 016 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
+The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing Sprint 6 installations need migrations 010 through 017 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
 
 See [the UI structure and design system](web/DESIGN.md) and [ADR-09](system-design.md#adr-09--same-origin-react-interface-and-durable-client-intent). Browser verification covers the tested paths. Independent human review remains pending.
 
@@ -210,7 +227,7 @@ The walkthrough upgrades an existing demo database if needed and starts its own 
 | GET /accounts/{id} | Returns the balance in cents. Private and missing accounts both return 404. |
 | DELETE /sessions/current | Revokes the supplied session and returns 204. Reusing it returns 401. |
 
-Upgrade an older installation through migration 016 before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Self-service enrollment always creates a customer.
+Upgrade an older installation through migration 017 before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Self-service enrollment always creates a customer.
 
 ## Walk through an account
 
@@ -275,7 +292,7 @@ Setup creates a new database, runtime login, and local .env file. It refuses to 
 1. The client sends `POST /transfers` with a demo bearer token, source and destination UUIDs, a positive amount as a string of cents, USD, and an `Idempotency-Key` header.
 2. Fastify authenticates the local token and validates the request. The API begins a PostgreSQL transaction at READ COMMITTED.
 3. PostgreSQL claims the key, locks both accounts in a consistent order, and checks ownership, status and available funds.
-4. For an accepted transfer, PostgreSQL records a debit and credit and updates the balances. It verifies that the entries match the operation before committing. A rejected operation records its result without financial entries.
+4. For an accepted transfer, PostgreSQL records a debit and one or more credits and updates the balances. It verifies that the entries match the operation before committing. A rejected operation records its result without financial entries.
 5. After commit the API returns the operation ID. Reusing a key with identical details returns the original result. Changing details with the same key returns 409. If a database error leaves the outcome uncertain, retry the same request with the same key.
 
 HTTP responses use 201 for posted, 403 for forbidden, 422 for a business rejection, 409 for a changed request under the same key, and 400 for invalid input. HTTP 503 indicates a database problem. Retry the same request and key if the result is uncertain.

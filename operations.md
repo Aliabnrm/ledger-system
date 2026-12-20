@@ -225,3 +225,20 @@ also finalizes up to 100 expired rows every 15 seconds. Audit records use the pa
 the expiry subject. Capture has a separate payee audit event linking the transfer ID.
 Review pending. Inspect the private function grants and the concurrent authorization,
 capture, cancellation and interrupted capture tests before public deployment.
+
+## Phase 2 upgrade
+
+Stop the worker and API and back up the database. Apply db/017_finance.sql after
+016 as the database owner. This migration changes entry uniqueness, creates the fee
+account, and backfills daily spend from journals. Allow time for table locks and
+the initial history scan. Old holds and schedules retain a zero fee.
+
+In the local demo, run npm run demo:web to migrate, then npm run build. Restart
+the API and worker. Refresh open browser tabs. Verify the dashboard limits, existing
+balances and reconciliation before sending simulated funds. For an incompatible
+rollback restore the backup and the matching application together in isolation.
+Never remove the fee credits from posted journals.
+
+Run npm run verify:release with TEST_DATABASE_URL pointing to a local administrator
+connection. The isolated backup and restore exercise checks the daily spend cache
+against journal totals. Independent engineering review remains pending.

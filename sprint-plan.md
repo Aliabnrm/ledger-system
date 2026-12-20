@@ -108,7 +108,7 @@ Keep one Fastify application with separate identity, account, payment, ledger an
 
 **Every sprint closes with** a working demo, passing relevant tests and type checks, updated API examples, and a short record of the decision, trade-off and failure case. For each exercise, predict the outcome before running it, inspect what PostgreSQL committed, and explain any difference.
 
-**Scope decisions** — Model concurrent withdrawals as competing outgoing internal transfers. A separate cash withdrawal product would need its own cash accounting rules. USD, full reversals and simulated funding cover the planned release. Partial refunds, FX, external payment rails, real custody and microservices are outside this release.
+**Scope decisions** — Model concurrent withdrawals as competing outgoing internal transfers. A separate cash withdrawal product would need its own cash accounting rules. USD, full reversals and simulated funding cover the planned release. Phase 2 adds partial refunds. FX, external payment rails, real custody and microservices are outside this release.
 
 ## Sprint 8 · Self-service customers
 
@@ -161,3 +161,18 @@ POST /holds/:id/cancel accept an empty JSON object. A 24-hour authorization rese
 funds without a journal. Only the recipient can capture once in full. Either party may
 release a pending hold. Expiry and cancellation produce no financial entries. Verify
 that $100 posted with a $30 hold allows $70 in other debits and exactly one $30 capture.
+
+## Sprint 14 · Complete Phase 2
+
+Allow the receiving customer to refund any remaining principal with a reason.
+Serialize refunds and administrative reversals on the original transfer. Charge
+the sender $1 for transfers of $200 or more. Limit posted principal to $5,000 per
+source account per UTC day across direct transfers, requests, captures and schedules.
+Refunds and reversals return principal only and never restore daily capacity.
+
+POST /transfers/:id/refunds requires an Idempotency-Key, amountCents as a positive
+decimal integer string and a nonblank reason of at most 500 characters. No destination
+override. A replay returns the same operation. Changing the payload returns 409.
+GET /operations/:id includes feeCents and refundedCents. Filter history with type=refund.
+GET /dashboard provides dailyRemainingCents, dailyLimitCents, feeThresholdCents
+and transferFeeCents on each account. Verify the dashboard again after midnight UTC.

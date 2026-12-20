@@ -94,10 +94,10 @@ export function Dashboard({ months, accounts, open }: DashboardData & { open: (i
         <p>{selected.payments ? <>You sent <strong>{money(selected.sentCents)}</strong> in {selected.payments} {selected.payments === 1 ? 'transfer' : 'transfers'}.</>
           : 'No outgoing transfers this month.'}</p>
         {largest && <button className="text-button" onClick={() => open(largest.id)}>Largest transfer · {money(largest.amountCents)} →</button>}
-        {selected.returnedCents !== '0' && <p>Returned to you by reversal · {money(selected.returnedCents)}</p>}
-        {selected.reclaimedCents !== '0' && <p>Returned to senders by reversal · {money(selected.reclaimedCents)}</p>}
+        {selected.returnedCents !== '0' && <p>Returned to you · {money(selected.returnedCents)}</p>}
+        {selected.reclaimedCents !== '0' && <p>Returned to senders · {money(selected.reclaimedCents)}</p>}
       </div>
-      <p className="small muted">Cash flow includes deposits and reversals. Moves between your accounts are excluded.</p>
+      <p className="small muted">Cash flow includes deposits, refunds, reversals and fees. Transfers between your accounts only affect totals by the fee.</p>
     </section>
   </div>;
 }

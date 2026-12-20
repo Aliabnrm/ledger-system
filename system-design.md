@@ -32,7 +32,7 @@ The API authenticates the actor and validates inputs. Accounts owns access and s
 |---|---|
 | users | id, unique authenticated identity, role |
 | accounts | id, owner_id, status, unique ledger_account_id. Owner and ledger mapping are fixed. |
-| ledger_accounts | id, kind, currency, balance_cents. One liability per customer account and one simulated cash asset. |
+| ledger_accounts | id, kind, currency, balance_cents. One liability per customer account and one simulated cash asset, plus a fee revenue account. |
 | operations | id, actor_id, key, type, source, destination, amount_cents, currency, original_id, reason, outcome, rejection_code, created_at. Unique actor_id plus key. |
 | journals | id, unique operation_id, currency, posted_at |
 | entries | journal_id, ledger_account_id, side, amount_cents. Positive amounts. Unique journal_id plus side for this two-entry MVP. |
@@ -45,12 +45,12 @@ Use foreign keys, positive BIGINT amounts, nonnegative customer balances and dis
 | Operation | Debit | Credit |
 |---|---|---|
 | Simulated deposit | Platform cash asset | Customer liability |
-| Transfer | Sender liability | Recipient liability |
-| Reversal | Original recipient liability | Original sender liability |
+| Transfer | Sender liability for principal plus fee | Recipient liability for principal, plus fee revenue when charged |
+| Refund or reversal | Original recipient liability | Original sender liability |
 
 Customer balance equals credits minus debits. Cash balance equals debits minus credits. In this closed simulation, cash equals total customer balances.
 
-Restrict the application role to approved functions for financial writes. Derive balance changes from the same entry amounts. Deferred constraint triggers on operations, journals and entries must check the final state at commit. A posted operation has exactly one journal with exactly two matching sides. Verify currency, amount, direction and intended accounts against the operation. A rejected operation has zero journals. Prevent changes to finalized operations and additions or edits to finalized journals. Keep the original transfer posted after reversal.
+Restrict the application role to approved functions for financial writes. Derive balance changes from the same entry amounts. Deferred constraint triggers on operations, journals and entries must check the final state at commit. A posted operation has exactly one journal with one debit and one or two credits of equal combined value. Verify currency, amount, direction and intended accounts against the operation. A rejected operation has zero journals. Prevent changes to finalized operations and additions or edits to finalized journals. Keep the original transfer posted after reversal.
 
 ## 4. API contract
 
@@ -217,3 +217,27 @@ Until merchant identities exist the receiving customer acts as merchant. The own
 the source authorizes a fixed amount for 24 hours. Both participants can cancel before
 capture. Full capture only. Reversals compensate the posted transfer and never reopen
 a hold. A UUID identifies one authorization and its terminal actions are replayable.
+
+## ADR-16 · Fees, refunds and daily limits
+
+In Phase 2, a transfer of $200 debits the sender $201, credits the recipient $200
+and credits platform fee revenue $1. A single journal keeps every leg atomic. Deferred
+validation checks each amount and destination. Reconciliation treats revenue as
+credit-normal. The account statement shows the actual debit and the receipt separates
+principal and fee. A shared revenue account can serialize fee-bearing transfers.
+Measure contention before considering separate revenue accounts.
+
+The database computes the fee. Save it on each hold and schedule at creation so
+existing commitments stay at their agreed price. Reserve the fee with the hold.
+Capture checks the daily allowance at posting time. Requests use the policy at payment.
+
+Lock the original operation before checking refunds or full reversals. Only the
+receiving customer can refund a positive amount up to the remaining principal.
+A posted refund blocks full reversal and vice versa. The original stays immutable.
+The refund is a separate auditable posting subject to suspension and reservations.
+
+A per-account UTC day total avoids summing a growing history for every debit. Check
+it under the source account lock, then update it in the same transaction as the
+journal. Use the journal timestamp after lock acquisition for both. Count principal
+only, including transfers between a customer's own accounts. Returning money never
+restores the allowance. The release check compares this cache with posted journals.

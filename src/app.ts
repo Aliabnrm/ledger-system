@@ -193,7 +193,7 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
         properties: {
           from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' },
           status: { type: 'string', enum: ['posted', 'rejected'] },
-          type: { type: 'string', enum: ['deposit', 'transfer', 'reversal'] },
+          type: { type: 'string', enum: ['deposit', 'transfer', 'reversal', 'refund'] },
           minCents: cents, maxCents: cents, cursor: uuidSchema,
           limit: { type: 'string', pattern: '^([1-9][0-9]?|100)$' },
         },
@@ -242,6 +242,19 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
     amountCents: { type: 'string', pattern: '^[1-9][0-9]{0,18}$' },
     currency: { type: 'string', const: 'USD' },
   };
+  app.post<{ Params: { id: string }; Body: { amountCents: string; reason: string } }>('/transfers/:id/refunds', {
+    onRequest: authenticate,
+    schema: {
+      params: idParams,
+      body: {
+        type: 'object', additionalProperties: false, required: ['amountCents', 'reason'],
+        properties: { amountCents: paymentFields.amountCents, reason: { type: 'string', pattern: '\\S', maxLength: 500 } },
+      },
+    },
+  }, (request, reply) => postPayment(request, reply, {
+    kind: 'refund', originalId: request.params.id, amountCents: request.body.amountCents, reason: request.body.reason.trim(),
+  }));
+
   for (const kind of ['transfer', 'deposit'] as const) {
     const properties = kind === 'transfer' ? { ...paymentFields, sourceAccountId: uuidSchema } : paymentFields;
     app.post<{ Body: PaymentBody }>(`/${kind}s`, {
@@ -254,7 +267,8 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
 
   async function postPayment(
     request: FastifyRequest, reply: FastifyReply,
-    payment: RequestPayment | (PaymentBody & { kind: 'deposit' | 'transfer' }) | { kind: 'reversal'; originalId: string; reason: string },
+    payment: RequestPayment | (PaymentBody & { kind: 'deposit' | 'transfer' })
+      | { kind: 'refund'; originalId: string; reason: string; amountCents: string } | { kind: 'reversal'; originalId: string; reason: string },
   ) {
     const { kind } = payment;
     const key = request.headers['idempotency-key'];
@@ -268,8 +282,8 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
     let retries = 0;
     const result = await executePayment(pool,
       kind === 'request' ? [request.actorId, key, payment.requestId, payment.sourceAccountId] :
-      kind === 'reversal'
-        ? [request.actorId, key, kind, null, null, null, payment.originalId, payment.reason, 'USD']
+      kind === 'reversal' || kind === 'refund'
+        ? [request.actorId, key, kind, null, null, kind === 'refund' ? payment.amountCents : null, payment.originalId, payment.reason, 'USD']
         : [request.actorId, key, kind, payment.sourceAccountId ?? null, payment.destinationAccountId,
           payment.amountCents, null, null, payment.currency],
       code => { retries++; request.log.warn({ kind, code, retries }, 'Retrying aborted payment'); }, kind === 'request' ? 'pay_request' : 'post_operation');

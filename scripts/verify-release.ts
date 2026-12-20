@@ -32,11 +32,18 @@ async function verifyDatabase(client: pg.Client) {
     (SELECT count(*)::int FROM ledger.operations o LEFT JOIN ledger.journals j ON j.operation_id=o.id
       WHERE (o.outcome='posted') IS DISTINCT FROM (j.id IS NOT NULL) OR o.outcome='building') AS incomplete,
     (SELECT count(*)::int FROM (
-      SELECT j.id FROM ledger.journals j LEFT JOIN ledger.entries e ON e.journal_id=j.id GROUP BY j.id
-      HAVING count(e.id)<>2 OR sum(CASE WHEN e.side='debit' THEN e.amount_cents ELSE -e.amount_cents END)<>0
+      SELECT j.id FROM ledger.journals j JOIN ledger.operations o ON o.id=j.operation_id
+      LEFT JOIN ledger.entries e ON e.journal_id=j.id GROUP BY j.id,o.fee_cents
+      HAVING count(e.id)<>2+(o.fee_cents>0)::int OR sum(CASE WHEN e.side='debit' THEN e.amount_cents ELSE -e.amount_cents END)<>0
     ) broken) AS invalid_journals,
+    (SELECT count(*)::int FROM ledger.daily_spend FULL JOIN (
+      SELECT source_account_id AS wallet,(posted_at AT TIME ZONE 'UTC')::date AS utc_day,sum(amount_cents) AS posted
+      FROM ledger.operations o JOIN ledger.journals j ON j.operation_id=o.id
+      WHERE type='transfer' AND outcome='posted' GROUP BY 1,2
+    ) totals USING(wallet,utc_day) WHERE principal IS DISTINCT FROM posted) AS bad_limits,
     (SELECT count(*)::int FROM ledger.operations WHERE outcome='posted' AND type='transfer') AS transfers`);
   assert.equal(integrity.mismatches, 0);
+  assert.equal(integrity.bad_limits, 0);
   assert.equal(integrity.incomplete, 0);
   assert.equal(integrity.invalid_journals, 0);
   return integrity.transfers as number;

@@ -14,6 +14,7 @@ export function HoldReview({ intent }: { intent: Intent }) {
     <dl className="facts">
       <dt>From</dt><dd className="break">{recipientName(hold.source)}<br />{hold.source.accountId}</dd>
       <dt>To</dt><dd className="break">{recipientName(hold.destination)}<br />{hold.destination.accountId}</dd>
+      <dt>Sender fee</dt><dd>{money(hold.feeCents)}</dd>
       <dt>Expires</dt><dd>{date(hold.expiresAt)}</dd>
     </dl>
     <p className="small muted">{intent.path.endsWith('/capture')
@@ -58,6 +59,7 @@ export function Holds({ token, accounts, selected, version, blocked, onReview, o
         const other = incoming ? h.source : h.destination;
         return <article className="hold-item" key={h.id}>
           <div className="split"><strong>{money(h.amountCents)}</strong><Status value={h.state} /></div>
+          {h.feeCents !== '0' && <p className="small muted">Sender fee · {money(h.feeCents)}</p>}
           <p>{incoming ? 'From ' : 'To '}{recipientName(other)} · {shortId(other.accountId)}</p>
           <p className="small muted">Your account · {shortId((incoming ? h.destination : h.source).accountId)}</p>
           <p className="small muted">{h.state === 'authorized' ? 'Expires ' + date(h.expiresAt) : 'Created ' + date(h.createdAt)}</p>
