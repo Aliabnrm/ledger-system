@@ -68,8 +68,12 @@ export function Dashboard({ months, accounts, open }: DashboardData & { open: (i
   return <div className="financial-overview section">
     <section className="panel cash-summary">
       <div className="balance-summary">
-        <div className="split"><p>Total balance</p><span>USD</span></div>
+        <div className="split"><p>Posted balance</p><span>USD</span></div>
         <strong data-testid="total-balance">{money(current.closingCents)}</strong>
+        <div className="available-funds">
+          <span>Available<b data-testid="available-balance">{money(accounts.reduce((n,a) => n + BigInt(a.availableCents),0n))}</b></span>
+          <span>Held<b data-testid="held-balance">{money(accounts.reduce((n,a) => n + BigInt(a.heldCents),0n))}</b></span>
+        </div>
         <p><span className="light-dot" />{accounts.length} {accounts.length === 1 ? 'account' : 'accounts'} · {active} active · {accounts.length - active} suspended</p>
       </div>
       <div className="monthly-report" aria-live="polite">

@@ -127,7 +127,7 @@ export function Requests({ token, accounts, selected, version, blocked, onReview
               <button className="secondary" disabled={busy} onClick={() => void cancel(card.id)}>Cancel request</button>
             </> : <form onSubmit={review} className="stack">
               <label>Pay from<select name="source" defaultValue={selected} required>
-                {active.map(a => <option key={a.id} value={a.id}>{shortId(a.id)} · {money(a.balanceCents)}</option>)}
+                {active.map(a => <option key={a.id} value={a.id}>{shortId(a.id)} · {money(a.availableCents)} available</option>)}
               </select></label>
               <button className="primary" disabled={!active.length || blocked}>Review request</button>
             </form>)}

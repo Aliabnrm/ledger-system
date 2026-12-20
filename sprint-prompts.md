@@ -97,3 +97,11 @@ transfers, see reminders and outcomes, pause, resume and cancel. Keep time and m
 payment policy explicit. Prove that retries, overlapping workers, conflicting controls
 and a crash cannot duplicate a charge. Test authorization, late execution, month ends,
 insufficient funds, suspension, ledger reconciliation and the complete browser flow.
+
+## Sprint 13 · Payment authorization and capture
+
+Apply the shared engineering prompt. Let customers reserve a fixed USD amount for a
+recipient, who plays the merchant in the simulation. Show posted, held and available
+balances. Protect all debit paths in PostgreSQL. Verify expiry, authorization replay,
+concurrent capture and cancellation, other active holds, suspension, reversal and
+statement integrity. Test both participants in a browser before handoff.

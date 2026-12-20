@@ -41,6 +41,7 @@ export function AccountCards({ accounts, selected, choose, admin }: {
     <article key={account.id} className={'account-card ' + (selected === account.id ? 'selected' : '')}>
       <div className="split"><span className="account-name">{admin ? account.ownerName : 'USD account'}</span><Status value={account.status} /></div>
       <button className="account-balance" onClick={() => choose(account.id)} aria-label={'View account ' + account.id}>{money(account.balanceCents)}</button>
+      <p className="account-funds">Available {money(account.availableCents)} · Held {money(account.heldCents)}</p>
       <div className="split"><code title={account.id}>{shortId(account.id)}</code>
         <button className="text-button" onClick={async () => {
           try { await navigator.clipboard.writeText(account.id); setCopied(account.id); } catch { setCopied(''); }
@@ -49,7 +50,7 @@ export function AccountCards({ accounts, selected, choose, admin }: {
     </article>)}</div>;
 }
 export function PaymentForm({ token, accounts, kind, source, original, onReview }: {
-  token: string; accounts: Account[]; kind: 'transfer' | 'deposit' | 'reversal'; source: string; original?: Detail;
+  token: string; accounts: Account[]; kind: 'transfer' | 'deposit' | 'reversal' | 'hold'; source: string; original?: Detail;
   onReview: (intent: Intent) => void;
 }) {
   const [error, setError] = useState('');
@@ -82,6 +83,13 @@ export function PaymentForm({ token, accounts, kind, source, original, onReview 
       const recipient = await resolveRecipient(token, destination, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
       if (controller.signal.aborted) return;
       if (sourceAccountId === recipient.accountId) throw new Error('Choose different source and destination accounts.');
+      if (kind === 'hold') {
+        const key = crypto.randomUUID();
+        onReview({ key, path: '/holds', recipient,
+          body: { id: key, sourceAccountId, destinationAccountId: recipient.accountId, amountCents },
+          description: 'Reserve ' + money(amountCents) + ' for ' + recipientName(recipient) });
+        return;
+      }
       onReview({ key: crypto.randomUUID(), path: '/transfers', recipient,
         body: { sourceAccountId, destinationAccountId: recipient.accountId, amountCents, currency: 'USD' },
         description: 'Send ' + money(amountCents) + ' to ' + recipientName(recipient) });
@@ -90,8 +98,8 @@ export function PaymentForm({ token, accounts, kind, source, original, onReview 
     } finally { setResolving(false); }
   }
   return <form onSubmit={submit} className="stack">
-    {kind === 'transfer' && <label>From account<select name="source" aria-label="From account" defaultValue={source} required>
-      {active.map(account => <option key={account.id} value={account.id}>{shortId(account.id)} · {money(account.balanceCents)}</option>)}
+    {(kind === 'transfer' || kind === 'hold') && <label>From account<select name="source" aria-label="From account" defaultValue={source} required>
+      {active.map(account => <option key={account.id} value={account.id}>{shortId(account.id)} · {money(account.availableCents)} available</option>)}
     </select></label>}
     {kind !== 'reversal' && <>
       {kind === 'deposit'

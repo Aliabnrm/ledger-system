@@ -30,8 +30,13 @@ async function deliver() {
 
 // Keep due payments independent of long-running document renders.
 async function schedule() {
+  let sweepAt = 0;
   while (!stopping) {
     try {
+      if (Date.now() >= sweepAt) {
+        sweepAt = Date.now() + 15000;
+        await pool.query('SELECT ledger.expire_holds()');
+      }
       const run = await processSchedule(pool);
       if (run) console.log(JSON.stringify(run));
       else await delay(1000);

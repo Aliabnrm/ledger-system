@@ -194,3 +194,34 @@ replacement transfer. If rolling back, stop all new worker instances before rest
 the prior app and worker. Preserve schedule rows. Review overdue active plans before
 restarting scheduling. Independent review pending. Inspect the cancellation race test
 and the single transaction in ledger.run_schedule().
+
+## Payment holds
+
+Apply db/016_holds.sql once as the owner after 015. The local demo:web command upgrades
+the existing database. This migration replaces the posting function body with a wrapper
+that delegates to a private implementation. Keep the new database functions in place if
+rolling the API, UI and worker back. Removing the availability check while holds exist
+would allow the same funds to be spent twice. The older UI only shows posted balances.
+Restore the new UI to let customers manage holds, or allow the reservations to expire.
+
+Use POST /holds with a new UUID v4 as id, two account UUIDs as sourceAccountId and
+destinationAccountId and a positive amountCents string. A repeated UUID with matching
+fields returns the same hold in its current state. A changed payload returns 409.
+Insufficient funds returns 422 and leaves a durable declined outcome. Each source
+account supports 100 live holds. GET /holds returns active and the 50 newest terminal
+holds for the signed-in participant. Declines are private to the payer.
+
+The payee sends POST /holds/:id/capture with {} and an Idempotency-Key. Retry with
+the same key after uncertainty. The capture key is scoped to the payee's capture
+attempts. A fresh key after success still returns the original operation. An account
+suspension leaves the reservation in place. Repeated rejected attempts under the same
+key replay their rejection. After reactivation, use a new key. The source owner or
+payee may send POST /holds/:id/cancel with {}. No partial capture or increase is allowed.
+
+Use GET /accounts/:id to compare balanceCents, heldCents and availableCents. Available
+equals posted less active holds for active accounts. Suspended accounts have zero
+available. Expiry is evaluated at read and debit time even without a worker. The worker
+also finalizes up to 100 expired rows every 15 seconds. Audit records use the payer as
+the expiry subject. Capture has a separate payee audit event linking the transfer ID.
+Review pending. Inspect the private function grants and the concurrent authorization,
+capture, cancellation and interrupted capture tests before public deployment.

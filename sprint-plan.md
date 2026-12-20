@@ -152,3 +152,12 @@ GET /schedules returns all live schedules and the latest 50 terminal schedules, 
 the last outcome. PATCH /schedules/:id takes action (pause, resume, cancel) and version.
 Upcoming active payments appear in Notifications within 24 hours. A posting, rejection
 or skipped date advances the schedule atomically. Controls and outcomes must be auditable.
+
+## Sprint 13 · Holds
+
+POST /holds accepts id (client UUID v4), sourceAccountId, destinationAccountId and
+amountCents. GET /holds lists participant holds. POST /holds/:id/capture and
+POST /holds/:id/cancel accept an empty JSON object. A 24-hour authorization reserves
+funds without a journal. Only the recipient can capture once in full. Either party may
+release a pending hold. Expiry and cancellation produce no financial entries. Verify
+that $100 posted with a $30 hold allows $70 in other debits and exactly one $30 capture.

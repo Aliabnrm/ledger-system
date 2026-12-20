@@ -2,7 +2,25 @@
 
 This learning project contains a PostgreSQL ledger and a Fastify API for opening accounts, reading balances, and transferring money. The API accepts password sessions and listens on 127.0.0.1. Explicit demo mode also supports Alice’s original demo token. Administrators can fund accounts and change their status.
 
-[Engineering prompts for all twelve sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+[Engineering prompts for all thirteen sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+
+## Sprint 13 · Authorize and capture a payment
+
+Upgrade the existing Sprint 12 demo with `npm run demo:web`, `npm run build`, then
+restart the API and worker. See [hold operations](operations.md#payment-holds).
+
+1. Sign in as Alice. In **Holds**, enter Bob's exact username and $30. Review the
+   destination account, then authorize. The authorization expires after 24 hours.
+2. Check **Overview**. With $100 originally posted and no other holds, Alice still
+   has $100 posted, $30 held and $70 available. A new $70.01 debit should fail.
+3. Sign in as Bob. In **Holds**, choose **Capture payment** and confirm.
+   Bob receives $30. Alice now has $70 posted, $0 held and $70 available.
+4. Try a second hold and cancel it before capture. Check that available funds return
+   without creating a posted transfer. Refresh Overview after the other customer acts.
+
+The receiving customer plays the merchant in this simulation. The posted ledger, cash
+flow chart and monthly statements change only on capture. The full [API contract](sprint-plan.md#sprint-13--holds)
+and [architecture decision](system-design.md#adr-15--reserve-funds-before-capture) cover the rules.
 
 ## Sprint 12 · Schedule a payment
 
@@ -122,7 +140,7 @@ Use Change account status in Overview for suspension and reactivation. Add funds
 TEST_DATABASE_URL="postgresql://$(id -un)@127.0.0.1:55440/postgres" npm run verify:ui
 ```
 
-The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing Sprint 6 installations need migrations 010 through 015 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
+The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing Sprint 6 installations need migrations 010 through 016 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
 
 See [the UI structure and design system](web/DESIGN.md) and [ADR-09](system-design.md#adr-09--same-origin-react-interface-and-durable-client-intent). Browser verification covers the tested paths. Independent human review remains pending.
 
@@ -192,7 +210,7 @@ The walkthrough upgrades an existing demo database if needed and starts its own 
 | GET /accounts/{id} | Returns the balance in cents. Private and missing accounts both return 404. |
 | DELETE /sessions/current | Revokes the supplied session and returns 204. Reusing it returns 401. |
 
-Upgrade an older installation through migration 015 before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Self-service enrollment always creates a customer.
+Upgrade an older installation through migration 016 before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Self-service enrollment always creates a customer.
 
 ## Walk through an account
 

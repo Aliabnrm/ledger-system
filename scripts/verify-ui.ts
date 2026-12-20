@@ -334,6 +334,56 @@ try {
   await expect(bob.locator('.schedule-card')).toContainText('cancelled');
   await button(bob,'Overview').click();
   await expect(bob.getByTestId('total-balance')).toHaveText('$15.00');
+
+  await button(alice,'Refresh').click();
+  await expect(alice.getByTestId('total-balance')).toHaveText('$90.00');
+  async function authorize(amount: string) {
+    await button(alice,'Holds').click();
+    await alice.getByLabel('To account',{exact:true}).fill('@bob');
+    await alice.getByLabel('Amount in USD',{exact:true}).fill(amount);
+    await button(alice,'Review hold').click();
+    await expect(alice.getByRole('dialog')).toContainText(accounts.bob);
+    await button(alice,'Authorize hold').click();
+    await expect(alice.locator('.hold-item .authorized')).toHaveCount(1);
+  }
+  await authorize('30.00');
+  await button(alice,'Overview').click();
+  await expect(alice.getByTestId('total-balance')).toHaveText('$90.00');
+  await expect(alice.getByTestId('available-balance')).toHaveText('$60.00');
+  await expect(alice.getByTestId('held-balance')).toHaveText('$30.00');
+  await button(bob,'Holds').click();
+  await expect(bob.locator('.hold-item')).toContainText('From @alice');
+  await bob.screenshot({path:'work/ui-holds.png',fullPage:true});
+  expect(await bob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const holdsAccess = await new AxeBuilder({page:bob}).withTags(['wcag2a','wcag2aa']).analyze();
+  expect(holdsAccess.violations,JSON.stringify(holdsAccess.violations)).toEqual([]);
+  await button(bob,'Capture payment').click();
+  await expect(bob.getByRole('dialog')).toContainText('Capture $30.00');
+  const captureKeys: string[] = [];
+  await bob.route('**/holds/*/capture',async route => {
+    captureKeys.push(route.request().headers()['idempotency-key']);
+    if (captureKeys.length === 1) { await route.fetch(); await route.abort('failed'); }
+    else await route.continue();
+  });
+  await button(bob,'Confirm capture').click();
+  await expect(button(bob,'Retry original request')).toBeVisible();
+  await bob.reload();
+  await button(bob,'Retry original request').click();
+  await expect(bob.getByRole('dialog')).toContainText('$30.00');
+  expect(captureKeys).toHaveLength(2);
+  expect(captureKeys[1]).toBe(captureKeys[0]);
+  await button(bob,'Close dialog').click();
+  await button(bob,'Overview').click();
+  await expect(bob.getByTestId('total-balance')).toHaveText('$45.00');
+  await button(alice,'Refresh').click();
+  await expect(alice.getByTestId('total-balance')).toHaveText('$60.00');
+  await expect(alice.getByTestId('held-balance')).toHaveText('$0.00');
+  await authorize('4.56');
+  await button(alice,'Cancel hold').click();
+  await button(alice,'Confirm release').click();
+  await expect(alice.locator('.hold-item .cancelled')).toHaveCount(1);
+  await button(alice,'Overview').click();
+  await expect(alice.getByTestId('available-balance')).toHaveText('$60.00');
   await bob.getByRole('button', { name: 'Sign out', exact: true }).filter({ visible: true }).click();
   await expect(bob.getByRole('heading', { name: 'Sign in to Ledger' })).toBeVisible();
   await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin')");
@@ -373,7 +423,7 @@ try {
   await expect(bob.getByLabel('Display name')).toHaveValue('Taylor');
   expect(issues).toEqual([]);
   expect((await owner.query('SELECT ledger.reconciliation_count() AS count')).rows[0].count).toBe(0);
-  console.log('Browser checks passed: schedule recovery, reminders, controls, execution, inbox, PDF and CSV downloads, saved recipients, QR round trip, link sign-in, request recovery, dashboard charts, month selection, drill-down, signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
+  console.log('Browser checks passed: holds, capture recovery, release, schedule recovery, reminders, controls, execution, inbox, PDF and CSV downloads, saved recipients, QR round trip, link sign-in, request recovery, dashboard charts, month selection, drill-down, signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
 } finally {
   await browser?.close();
   await app.close();

@@ -83,7 +83,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients', '014_documents', '015_schedules']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients', '014_documents', '015_schedules', '016_holds']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -344,7 +344,7 @@ describe('transfer HTTP API', () => {
       const get = (token: string, path = url) => app.inject({ url: path, headers: { authorization: `Bearer ${token}` } });
       const initial = await get('alice');
       expect(initial.statusCode).toBe(200);
-      expect(initial.json()).toEqual({ id, status: 'active', currency: 'USD', balanceCents: '0' });
+      expect(initial.json()).toEqual({ id, status: 'active', currency: 'USD', balanceCents: '0', heldCents: '0', availableCents: '0' });
       const hidden = await get('bob');
       const missing = await get('bob', `/accounts/${randomUUID()}`);
       expect(hidden.statusCode).toBe(404);
@@ -1413,5 +1413,152 @@ describe('scheduled transfers', () => {
     expect(await next('monthly','2028-02-29T12:30:00Z')).toBe('2028-03-31T12:30:00.000Z');
     expect(await next('weekly','2028-01-31T12:30:00Z')).toBe('2028-02-07T12:30:00.000Z');
     expect(await next('daily','2028-01-31T12:30:00Z')).toBe('2028-02-01T12:30:00.000Z');
+  });
+});
+
+describe('payment holds', () => {
+  const reserve = async (amount='3000', id=randomUUID(), db=runtime) =>
+    (await db.query('SELECT ledger.authorize_hold($1,$2,$3,$4,$5) AS h',[alice,id,a,b,amount])).rows[0].h;
+  const finish = async (id:string, action='capture', actor=bob, key:string=randomUUID(), db=runtime) =>
+    (await db.query('SELECT ledger.finish_hold($1,$2,$3,$4) AS h',[actor,id,action,key])).rows[0].h;
+  const funds = async () => (await runtime.query('SELECT * FROM ledger.account_funds($1,$2)',[alice,a])).rows[0];
+  const holds = async (actor:string) => (await runtime.query('SELECT ledger.list_holds($1) AS items',[actor])).rows[0].items;
+
+  test('reserving is private and replayable, available funds protect every other debit', async () => {
+    const id = randomUUID();
+    const h = await reserve('3000',id);
+    expect(h.state).toBe('authorized');
+    expect(await reserve('3000',id)).toEqual(h);
+    expect(await reserve('2999',id)).toBeNull();
+    expect(await funds()).toMatchObject({balance_cents:'10000',held_cents:'3000',available_cents:'7000'});
+    const dashboard = (await runtime.query('SELECT ledger.customer_dashboard($1) AS data',[alice])).rows[0].data;
+    expect(dashboard.accounts[0]).toMatchObject({heldCents:'3000',availableCents:'7000',balanceCents:'10000'});
+    expect(dashboard.months.at(-1).outCents).toBe('0');
+    expect((await transfer('7001')).rejection_code).toBe('insufficient_funds');
+    expect((await reserve('7001')).state).toBe('declined');
+    expect(await holds(bob)).toHaveLength(1);
+    expect((await transfer('7000')).outcome).toBe('posted');
+    expect((await finish(id)).state).toBe('captured');
+    expect(await balances(a,b)).toEqual(['0','10000']);
+  });
+
+  test('only payee can capture, no amount overrides, cancellation is terminal and private', async () => {
+    const pool = new pg.Pool({connectionString:databaseUrl.href,options:'-c role=ledger_runtime'});
+    const api = buildApp(pool,[{token:'a',id:alice},{token:'b',id:bob},{token:'admin',id:admin}],false);
+    const post = (token:string,url:string,payload:object = {}) => api.inject({method:'POST',url,
+      headers:{authorization:'Bearer '+token,'idempotency-key':'capture-test'},payload});
+    const body = {id:randomUUID(),sourceAccountId:a,destinationAccountId:b,amountCents:'3000'};
+    try {
+      expect((await post('admin','/holds',body)).statusCode).toBe(403);
+      expect((await post('b','/holds',body)).statusCode).toBe(422);
+      expect((await post('a','/holds',body)).statusCode).toBe(201);
+      const path = '/holds/'+body.id;
+      expect((await post('a',path+'/capture')).statusCode).toBe(409);
+      expect((await post('b',path+'/capture',{amountCents:'1'})).statusCode).toBe(400);
+      expect((await post('a',path+'/cancel')).json().state).toBe('cancelled');
+      expect((await post('a',path+'/cancel')).json().state).toBe('cancelled');
+      expect((await post('b',path+'/capture')).statusCode).toBe(409);
+      expect((await funds()).available_cents).toBe('10000');
+      expect(await balances(a,b)).toEqual(['10000','0']);
+      const outsider = (await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ($1,'customer') RETURNING id",[randomUUID()])).rows[0].id;
+      expect(await holds(outsider)).toEqual([]);
+      expect(await finish(body.id,'cancel',outsider)).toBeNull();
+      await expect(runtime.query('SELECT ledger.reserved($1,now())',[a])).rejects.toMatchObject({code:'42501'});
+      await expect(runtime.query("SELECT ledger.post_with_reservations($1,'bypass','transfer',$2,$3,1,NULL,NULL,'USD',$4)",
+        [alice,a,b,body.id])).rejects.toMatchObject({code:'42501'});
+    } finally { await api.close(); await pool.end(); }
+  });
+
+  test('parallel holds and a transfer cannot overcommit the same source', async () => {
+    const x=await client(true), y=await client(true);
+    await x.query('BEGIN');
+    const h = await reserve('8000',randomUUID(),x);
+    const pending = reserve('3000',randomUUID(),y);
+    await waitUntilBlocked(y,x);
+    await x.query('COMMIT');
+    expect((await pending).state).toBe('declined');
+    expect((await transfer('2001')).outcome).toBe('rejected');
+    await finish(h.id,'cancel',bob);
+    expect((await transfer('10000')).outcome).toBe('posted');
+  });
+
+  test('a transfer waiting on an authorization observes the newly reserved funds', async () => {
+    const x=await client(true), y=await client(true);
+    await x.query('BEGIN');
+    await reserve('3000',randomUUID(),x);
+    const pending=transfer('7001',randomUUID(),y);
+    await waitUntilBlocked(y,x);
+    await x.query('COMMIT');
+    expect((await pending).rejection_code).toBe('insufficient_funds');
+    expect((await funds()).available_cents).toBe('7000');
+  });
+
+  test('an interrupted capture rolls back posting and release, then simultaneous retries share one result', async () => {
+    const h=await reserve();
+    const x=await client(true), y=await client(true);
+    await x.query('BEGIN');
+    expect((await finish(h.id,'capture',bob,'lost',x)).state).toBe('captured');
+    await x.query('ROLLBACK');
+    expect(await funds()).toMatchObject({balance_cents:'10000',held_cents:'3000',available_cents:'7000'});
+    const [left,right]=await Promise.all([finish(h.id,'capture',bob,'lost',x),finish(h.id,'capture',bob,'other',y)]);
+    expect(left.operationId).toBe(right.operationId);
+    expect(await balances(a,b)).toEqual(['7000','3000']);
+    expect((await owner.query('SELECT FROM ledger.receipt_outbox WHERE operation_id=$1',[left.operationId])).rowCount).toBe(1);
+  });
+
+  test('capture retries and competing cancellation produce one posting, preserving a second hold', async () => {
+    const first = await reserve();
+    await reserve('6000');
+    const x=await client(true), y=await client(true);
+    await x.query('BEGIN');
+    const paid=await finish(first.id,'capture',bob,'same',x);
+    const cancel=finish(first.id,'cancel',alice,'cancel',y);
+    await waitUntilBlocked(y,x);
+    await x.query('COMMIT');
+    expect(await cancel).toBeNull();
+    expect(await finish(first.id,'capture',bob,'same')).toEqual(paid);
+    expect(await finish(first.id)).toEqual(paid);
+    expect(await funds()).toMatchObject({balance_cents:'7000',held_cents:'6000',available_cents:'1000'});
+    expect((await owner.query('SELECT FROM ledger.operations WHERE reason=$1',['hold:'+first.id])).rowCount).toBe(1);
+    expect((await command(runtime,{actor:admin,type:'reversal',original:paid.operationId,reason:'return'})).outcome).toBe('posted');
+    expect((await finish(first.id)).operationId).toBe(paid.operationId);
+    expect((await funds()).available_cents).toBe('4000');
+  });
+
+  test('expired funds are spendable before the worker sweeps and expiry is audited once', async () => {
+    const h = await reserve();
+    await owner.query('UPDATE ledger.holds SET expires_at=now() WHERE id=$1',[h.id]);
+    expect((await funds()).available_cents).toBe('10000');
+    expect((await holds(alice))[0].state).toBe('expired');
+    expect((await transfer('10000')).outcome).toBe('posted');
+    expect((await runtime.query('SELECT ledger.expire_holds() AS n')).rows[0].n).toBe(1);
+    expect((await runtime.query('SELECT ledger.expire_holds() AS n')).rows[0].n).toBe(0);
+    expect(await finish(h.id)).toBeNull();
+    expect((await owner.query("SELECT FROM ledger.audit_events WHERE action='hold_expired' AND detail->>'holdId'=$1",[h.id])).rowCount).toBe(1);
+  });
+
+  test('suspension blocks capture, rejected intent is stable and a new attempt can succeed', async () => {
+    const h=await reserve();
+    await runtime.query("SELECT ledger.set_account_status($1,$2,'suspended','test')",[admin,a]);
+    expect(await finish(h.id,'capture',bob,'original')).toEqual({error:'account_suspended'});
+    expect(await funds()).toMatchObject({held_cents:'3000',available_cents:'0'});
+    await runtime.query("SELECT ledger.set_account_status($1,$2,'active','test')",[admin,a]);
+    expect(await finish(h.id,'capture',bob,'original')).toEqual({error:'account_suspended'});
+    expect((await finish(h.id)).state).toBe('captured');
+    expect(await balances(a,b)).toEqual(['7000','3000']);
+  });
+
+  test('requests, schedules and reversals respect reserved funds', async () => {
+    const payment = await transfer('5000');
+    await reserve('4000');
+    await runtime.query('SELECT ledger.authorize_hold($1,$2,$3,$4,2000)',[bob,randomUUID(),b,a]);
+    expect((await command(runtime,{actor:admin,type:'reversal',original:payment.id,reason:'blocked'})).rejection_code).toBe('insufficient_funds');
+    const id=randomUUID();
+    await runtime.query('SELECT ledger.create_request($1,$2,$3,1001)',[bob,id,b]);
+    expect((await runtime.query("SELECT ledger.pay_request($1,'request',$2,$3) AS result",[alice,id,a])).rows[0].result.rejection_code).toBe('insufficient_funds');
+    await runtime.query("SELECT ledger.create_schedule($1,$2,$3,$4,1001,now()+interval '1 hour','once')",[alice,id,a,b]);
+    await owner.query("UPDATE ledger.schedules SET next_at=now()-interval '1 second' WHERE id=$1",[id]);
+    expect((await runtime.query('SELECT ledger.run_schedule() AS run')).rows[0].run.outcome).toBe('rejected');
+    expect(await balances(a,b)).toEqual(['5000','5000']);
   });
 });

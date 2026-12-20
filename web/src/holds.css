@@ -1,0 +1,21 @@
+.hold-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.12fr); align-items: start; gap: 24px; }
+.hold-grid h2 + p { margin-top: 8px; }
+.hold-item { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 18px; overflow-wrap: anywhere; }
+.hold-item strong { font-size: 21px; font-weight: 500; }
+.hold-item .split { flex-wrap: wrap; gap: 10px; }
+.hold-item > button { justify-self: start; }
+.status.authorized { background: #fff3df; color: #865719; }
+.status.captured { background: #edf5eb; color: #2b6746; }
+.status.declined { background: #fff0ed; color: #922f22; }
+.available-funds { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 12px 0; border-top: 1px solid #567266; }
+.available-funds span { font-size: 12px; color: #dce9df; }
+.available-funds b { display: block; font-size: 17px; font-weight: 500; color: white; }
+.account-funds { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; margin-bottom: 10px; }
+@media (max-width: 1000px) {
+  .hold-grid { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .hold-grid .form-padding { padding: 18px; }
+}
+@media (max-width: 760px) {
+  .sidebar nav:has(button:nth-child(6)) { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
+  .sidebar nav:has(button:nth-child(6)) button { flex-direction: row; font-size: 11px; gap: 4px; }
+}

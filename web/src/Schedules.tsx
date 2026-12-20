@@ -56,7 +56,7 @@ function PlanForm({ token, accounts, selected, onReview, blocked }: {
   return <form className="panel stack form-padding schedule-form" onSubmit={review}>
     <h2>Schedule a transfer</h2>
     <label>From account<select name="source" key={selected} defaultValue={selected} required>
-      {active.map(a => <option key={a.id} value={a.id}>{shortId(a.id)} · {money(a.balanceCents)}</option>)}
+      {active.map(a => <option key={a.id} value={a.id}>{shortId(a.id)} · {money(a.availableCents)} available</option>)}
     </select></label>
     <Destination token={token} />
     <label>Amount in USD<input name="amount" inputMode="decimal" placeholder="0.00" required /></label>

@@ -73,3 +73,11 @@ the fixed destination account and repeat frequency. Confirmation saves a stable 
 UUID in the existing pending-intent store. The page polls every ten seconds and presents
 the latest result, linked operation and allowed controls. The inbox shows upcoming
 payments for 24 hours. Declines are visible only to the schedule owner.
+
+## Authorization and capture
+
+The overview separates posted, held and available USD. Source selectors show spendable
+balances. Holds uses the same recipient resolution and review dialog as transfers.
+The page checks for changes every ten seconds. Both parties see cancellation controls.
+Only the destination owner sees capture. The server independently enforces access.
+A pending intent preserves the authorization UUID or capture key through a tab reload.

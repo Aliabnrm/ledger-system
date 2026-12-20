@@ -1,3 +1,4 @@
+import { installHolds } from './holds.js';
 import { installSchedules } from './schedules.js';
 import { installReporting } from './reporting.js';
 import { installRecipients, type RequestPayment } from './recipients.js';
@@ -11,7 +12,7 @@ import { databaseCode, paymentStatus, postPayment as executePayment, validPaymen
 
 
 type PaymentBody = { sourceAccountId?: string; destinationAccountId: string; amountCents: string; currency: 'USD' };
-type AccountRow = { id: string; status: string; currency: string; balance_cents: string; owner_name?: string };
+type AccountRow = { id: string; status: string; currency: string; balance_cents: string; held_cents: string; available_cents: string; owner_name?: string };
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -45,7 +46,8 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
   });
 
   function accountResponse(row: AccountRow) {
-    return { id: row.id, status: row.status, currency: row.currency, balanceCents: row.balance_cents };
+    return { id: row.id, status: row.status, currency: row.currency, balanceCents: row.balance_cents,
+      heldCents: row.held_cents, availableCents: row.available_cents };
   }
 
   app.get('/dashboard', {
@@ -58,7 +60,7 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
   });
 
   app.get('/accounts', { onRequest: authenticate }, async request => {
-    const result = await pool.query<AccountRow>('SELECT * FROM ledger.browse_accounts($1)', [request.actorId]);
+    const result = await pool.query<AccountRow>('SELECT * FROM ledger.account_funds($1,NULL)', [request.actorId]);
     return { accounts: result.rows.map(row => ({ ...accountResponse(row), ownerName: row.owner_name })) };
   });
 
@@ -86,7 +88,7 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
   }, async (request, reply) => {
     try {
       const { rows: [account] } = await pool.query<AccountRow>(
-        'SELECT * FROM ledger.read_account($1,$2)', [request.actorId, request.params.id],
+        'SELECT * FROM ledger.account_funds($1,$2)', [request.actorId, request.params.id],
       );
       if (!account) return reply.code(404).send({ error: 'account_not_found' });
       return reply.send(accountResponse(account));
@@ -289,6 +291,7 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
     await scope.register(rateLimit, { global: false });
     installLogin(scope, pool);
     installSchedules(scope, pool, authenticate);
+    installHolds(scope, pool, authenticate);
     installReporting(scope, pool, authenticate);
     installRecipients(scope, pool, authenticate, postPayment);
     installIdentity(scope, pool, enrollment, authenticate);

@@ -199,3 +199,21 @@ abort leaves the occurrence due. Skip occurrences at least 24 hours late. Resume
 next future date without charging paused dates. An elapsed one-time schedule can only be
 cancelled when paused. Monthly dates use the original day clamped to each UTC month's end.
 Reminders are derived from active rows, so pausing or cancelling removes them immediately.
+
+## ADR-15 · Reserve funds before capture
+
+Keep a small indexed set of active holds and sum it under the same account locks used
+by the poster. A cached held balance would require synchronized expiry and reconciliation.
+An authorization is a promise, separate from posted cash flow. Read balances and holds
+in one snapshot. The availability calculation ignores expired reservations even when the
+worker is offline. The worker records terminal expiry for audit. Use the original
+[PostgreSQL lock order](https://www.postgresql.org/docs/17/explicit-locking.html#LOCKING-ROWS)
+for account pairs. Capture locks the hold, then both accounts, checks expiry again and
+consumes only that reservation inside the posting transaction. Rejected capture leaves
+the reservation available for cancellation or a later retry. Normal postings, including
+reversals and scheduled transfers, must observe all other unexpired reservations.
+
+Until merchant identities exist the receiving customer acts as merchant. The owner of
+the source authorizes a fixed amount for 24 hours. Both participants can cancel before
+capture. Full capture only. Reversals compensate the posted transfer and never reopen
+a hold. A UUID identifies one authorization and its terminal actions are replayable.

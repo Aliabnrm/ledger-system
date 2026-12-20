@@ -1,3 +1,4 @@
+import { Holds, HoldReview } from './Holds';
 import { Schedules, scheduleTime } from './Schedules';
 import { useNotifications, InboxList, Reports } from './Reports';
 import { Requests } from './Requests';
@@ -10,9 +11,9 @@ import { ApiError, message, request } from './api';
 import { AccountCards, Empty, History, Modal, OperationDetail, PaymentForm } from './components';
 import { Admin } from './Admin';
 import { money, shortId } from './money';
-import type { Account, Detail, Intent, User } from './types';
+import type { Account, Detail, Hold, Intent, User } from './types';
 
-type Page = 'overview' | 'activity' | 'transfer' | 'operations' | 'requests' | 'schedules';
+type Page = 'overview' | 'activity' | 'transfer' | 'operations' | 'requests' | 'schedules' | 'holds';
 type Action = 'transfer' | 'deposit' | 'reversal' | 'status' | null;
 type PaymentReply = { id: string; outcome: string; rejectionCode: string | null };
 const pendingKey = (user: User) => 'ledger.intent.' + user.id;
@@ -127,18 +128,22 @@ export default function App() {
     } catch { setError('Enable session storage before confirming a payment.'); return; }
     setBusy(true); setPending(intent); setReview(null); setAction(null); setError(''); setNotice('');
     try {
-      const result = await request<PaymentReply | { id: string }>(token, intent.path, {
+      const result = await request<PaymentReply | Hold | { id: string }>(token, intent.path, {
         method: 'POST', body: JSON.stringify(intent.body), headers: { 'Idempotency-Key': intent.key },
       });
       sessionStorage.removeItem(pendingKey(user)); setPending(null);
-      if (intent.path === '/schedules') {
+      if ('direction' in result) {
+        setPage('holds');
+        setNotice('Hold status · ' + result.state);
+        if (result.operationId) setDetailId(result.operationId);
+      } else if (intent.path === '/schedules') {
         setSavedSchedule(result.id); setPage('schedules'); setNotice('Schedule saved. Check its status in Your schedules.');
       } else {
         setNotice('Posted successfully. Operation ' + shortId(result.id)); setDetailId(result.id);
       }
       setVersion(value => value + 1);
     } catch (error) {
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 401) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 401 && error.status !== 429) {
         sessionStorage.removeItem(pendingKey(user)); setPending(null);
         const rejected = error.data as Partial<PaymentReply> | undefined;
         if (rejected?.id) setDetailId(rejected.id);
@@ -176,16 +181,16 @@ export default function App() {
   const active = accounts.filter(account => account.status === 'active').length;
   const total = accounts.reduce((amount, account) => amount + BigInt(account.balanceCents), 0n);
   const current = accounts.find(account => account.id === selected);
-  const title = { overview: admin ? 'Account overview' : 'Overview', activity: 'Activity', transfer: 'Send money', operations: 'Operations', requests: 'Requests', schedules: 'Schedules' }[page];
+  const title = { overview: admin ? 'Account overview' : 'Overview', activity: 'Activity', transfer: 'Send money', operations: 'Operations', requests: 'Requests', schedules: 'Schedules', holds: 'Holds' }[page];
   return <div className="workspace">
     <a className="skip-link" href="#main">Skip to content</a>
     <aside className="sidebar">
       <a href="/ui/" className="brand"><span className="brand-mark">L</span>Ledger</a>
       <p className="nav-label">WORKSPACE</p>
       <nav aria-label="Main navigation">
-        {([['overview', 'Overview', '◫'], ['activity', 'Activity', '≡'], [admin ? 'operations' : 'transfer', admin ? 'Operations' : 'Send money', admin ? '◎' : '↗'], ['requests','Requests','▦'], ['schedules','Schedules','◷']] as const).filter(([id]) => !admin || (id !== 'requests' && id !== 'schedules')).map(([id, label, icon]) =>
+        {([['overview', 'Overview', '◫'], ['activity', 'Activity', '≡'], [admin ? 'operations' : 'transfer', admin ? 'Operations' : 'Send money', admin ? '◎' : '↗'], ['requests','Requests','▦'], ['schedules','Schedules','◷'], ['holds','Holds','◈']] as const).filter(([id]) => !admin || (id !== 'requests' && id !== 'schedules' && id !== 'holds')).map(([id, label, icon]) =>
           <button key={id} aria-current={page === id ? 'page' : undefined} className={page === id ? 'active' : ''}
-            onClick={() => { setLinkedRequest(''); setPage(id); setError(''); }}><span aria-hidden="true">{icon}</span>{label}</button>)}
+            onClick={() => { setLinkedRequest(''); setPage(id); setNotice(''); setError(''); }}><span aria-hidden="true">{icon}</span>{label}</button>)}
       </nav>
       <div className="sidebar-bottom"><div className="simulation"><span className="dot" />Simulation workspace<p>USD · Local environment</p></div>
         <div className="profile"><span className="avatar">{user.username[0].toUpperCase()}</span><div><strong>{user.displayName ?? user.username}</strong><span>{admin ? 'Administrator' : 'Customer'}</span></div></div>
@@ -199,6 +204,7 @@ export default function App() {
       <main id="main" className="main-content" tabIndex={-1}>
         <div className="page-heading"><div><p className="eyebrow">{admin ? 'FINANCIAL OPERATIONS' : 'YOUR ACCOUNTS'}</p><h1>{title}</h1>
           <p className="muted">{admin ? 'Manage access and follow each financial record.'
+            : page === 'holds' ? 'Reserve, collect or release funds.'
             : page === 'schedules' ? 'Plan a one-time or recurring transfer and track the latest result.'
             : page === 'requests' ? 'Share a payment link or open one to review it.'
             : 'Your balances and payment activity, in one place.'}</p></div>
@@ -232,6 +238,8 @@ export default function App() {
         {page === 'activity' && <History token={token} accounts={accounts} selected={selected} select={setSelected} version={version} open={setDetailId} />}
         {page === 'transfer' && <section className="panel payment-page"><div className="panel-heading"><h2>New transfer</h2><span className="muted small">USD</span></div>
           <div className="form-padding">{pending ? <p>Resolve the pending request above to continue.</p> : <PaymentForm token={token} key={selected} accounts={accounts} kind="transfer" source={selected} onReview={setReview} />}</div></section>}
+        {page === 'holds' && !admin && <Holds token={token} accounts={accounts} selected={selected} onReview={setReview}
+          blocked={!!pending || busy} open={setDetailId} version={version} changed={() => setVersion(v => v+1)} />}
         {page === 'schedules' && !admin && <Schedules key={savedSchedule} token={token} accounts={accounts} selected={selected} onReview={setReview}
           blocked={!!pending || busy} open={setDetailId} version={version} changed={() => setVersion(v => v+1)} />}
         {page === 'requests' && !admin && <Requests key={linkedRequest} initial={linkedRequest} token={token} accounts={accounts}
@@ -256,7 +264,7 @@ export default function App() {
     </Modal>}
     {showProfile && <Profile token={token} user={user} close={() => setShowProfile(false)}
       saved={updated => { setUser(updated); setShowProfile(false); setNotice('Profile saved.'); }} />}
-    {review && <Modal title={review.path === '/schedules' ? 'Review schedule' : 'Review payment'} close={() => setReview(null)}>
+    {review && <Modal title={review.path.startsWith('/holds') ? 'Review hold' : review.path === '/schedules' ? 'Review schedule' : 'Review payment'} close={() => setReview(null)}>
       <div className="stack"><p className="review-amount">{review.description}</p>
         {review.body.sourceAccountId && <><span className="muted small">From</span><code className="break">{review.body.sourceAccountId}</code></>}
         {review.recipient && <>
@@ -265,13 +273,15 @@ export default function App() {
         </>}
         {!review.recipient && review.body.destinationAccountId && <><span className="muted small">To</span><code className="break">{review.body.destinationAccountId}</code></>}
         {review.body.reason && <p>Reason · {review.body.reason}</p>}
-        {review.path === '/schedules' ? <>
+        {review.path.startsWith('/holds') ? <HoldReview intent={review} /> : review.path === '/schedules' ? <>
           <p>First payment · {scheduleTime(review.body.firstAt)}</p>
           <p className="small muted">No funds are reserved. Payments at least 24 hours late are skipped. Declined payments are recorded once.</p>
           {review.body.frequency !== 'once' && <p className="small muted">Repeats at the same UTC time until paused or cancelled. A decline does not stop future dates.
             {review.body.frequency === 'monthly' && ' Short months use their last day, then return to the original date.'}</p>}
         </> : <p className="small muted">Confirm the details before posting. A retry of this request will reuse its original payment key.</p>}
-        <button className="primary" disabled={busy} onClick={() => void execute(review)}>{review.path === '/schedules' ? 'Confirm schedule' : 'Confirm payment'}</button>
+        <button className="primary" disabled={busy} onClick={() => void execute(review)}>{review.path === '/holds' ? 'Authorize hold'
+          : review.path.endsWith('/capture') ? 'Confirm capture' : review.path.endsWith('/cancel') ? 'Confirm release'
+          : review.path === '/schedules' ? 'Confirm schedule' : 'Confirm payment'}</button>
         <button className="secondary" onClick={() => setReview(null)}>Back to edit</button>
       </div>
     </Modal>}
