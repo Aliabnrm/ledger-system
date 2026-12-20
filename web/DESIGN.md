@@ -89,3 +89,11 @@ remaining daily limit. Read the pricing rules from the customer dashboard. Show
 the sender's full debit in Activity and itemize the fee in transaction details.
 Offer Issue refund on eligible incoming transfers. Show the remaining principal,
 collect a reason, confirm the amount and link back to the original payment.
+
+## Security and review
+
+Security is available in the header for both roles. Distinguish the current session
+from other active sessions. Show email controls only for verified profiles.
+Outgoing posted transfers expose a report form inside the transaction detail.
+Operations shows open and reviewed cases separately. Display payment outcome,
+source status and amount before a decision. Require a deliberate choice and reason.

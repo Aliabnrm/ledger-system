@@ -1,3 +1,4 @@
+import type { Enrollment } from './mail.js';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { Pool } from 'pg';
@@ -15,7 +16,7 @@ export function digest(token: string) {
   return createHash('sha256').update(token).digest();
 }
 
-function bearer(request: FastifyRequest) {
+export function bearer(request: FastifyRequest) {
   return /^Bearer ([^\s]+)$/i.exec(request.headers.authorization ?? '')?.[1];
 }
 
@@ -47,13 +48,14 @@ export function installAuth(app: FastifyInstance, pool: Pool, demoUsers: DemoUse
   return authenticate;
 }
 
-export function installLogin(app: FastifyInstance, pool: Pool) {
+export function installLogin(app: FastifyInstance, pool: Pool, options: Enrollment) {
   const dummySalt = randomBytes(16);
-  app.post<{ Body: { username: string; password: string } }>('/sessions', {
+  app.post<{ Body: { username: string; password: string; code?: string } }>('/sessions', {
     config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
     schema: { body: {
       type: 'object', required: ['username', 'password'], additionalProperties: false,
       properties: {
+        code: { type: 'string', pattern: '^[A-Za-z0-9_-]{32}$' },
         username: { type: 'string', pattern: '^[a-z0-9_]{1,64}$' },
         password: { type: 'string', minLength: 1, maxLength: 256 },
       },
@@ -62,13 +64,19 @@ export function installLogin(app: FastifyInstance, pool: Pool) {
     const { username, password } = request.body;
     const { rows: [user] } = await pool.query('SELECT * FROM ledger.lookup_login($1)', [username]);
     const candidate = await passwordHash(password, user?.salt ?? dummySalt);
-    if (!user || !timingSafeEqual(candidate, user.password_hash)) {
-      return reply.code(401).send({ error: 'invalid_credentials' });
-    }
+    if (!user) return reply.code(401).send({ error: 'invalid_credentials' });
     const token = randomBytes(32).toString('base64url');
-    const { rows: [session] } = await pool.query('SELECT ledger.checked_session($1,$2,$3) AS expiry',
-      [user.user_id, digest(token), user.salt]);
-    if (!session.expiry) return reply.code(401).send({ error: 'invalid_credentials' });
-    return reply.code(201).send({ token, expiresAt: session.expiry });
+    const code = randomBytes(24).toString('base64url');
+    const { rows: [{ result }] } = await pool.query('SELECT ledger.sign_in($1,$2,$3,$4,$5,$6) AS result',
+      [user.user_id, user.salt, timingSafeEqual(candidate, user.password_hash), digest(token),
+        request.body.code ? digest(request.body.code) : null, digest(code)]);
+    if (!result) return reply.code(401).send({ error: 'invalid_credentials' });
+    if (result.address) {
+      if (!options.deliver) return reply.code(503).send({ error: 'email_unavailable' });
+      try { await options.deliver(result.address, 'login', code); }
+      catch { return reply.code(503).send({ error: 'email_unavailable' }); }
+      return reply.code(202).send({ delivery: options.sandbox ? 'local' : 'email' });
+    }
+    return reply.code(201).send({ token, expiresAt: result.expiry });
   });
 }

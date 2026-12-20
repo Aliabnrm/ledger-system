@@ -242,3 +242,21 @@ Never remove the fee credits from posted journals.
 Run npm run verify:release with TEST_DATABASE_URL pointing to a local administrator
 connection. The isolated backup and restore exercise checks the daily spend cache
 against journal totals. Independent engineering review remains pending.
+
+## Phase 3 upgrade
+
+Stop the API and worker. Back up PostgreSQL and apply db/018_security.sql then
+db/019_risk.sql as owner. The local demo runs these migrations with npm run demo:web.
+Build the UI with npm run build and restart the API and worker. Reload open tabs.
+Older sessions retain their expiry and use a start time inferred from the one-hour
+lifetime. The risk window includes qualifying transfers from the preceding minute.
+Historical transfers do not generate retroactive alerts. Restore the backup with
+the previous release in isolation if migration recovery is necessary.
+
+Keep demo mode and its local mailbox restricted to local tests. Verify mail delivery
+before enabling email checks. Keep mailbox files, codes and session tokens private.
+Review open cases in Operations. Confirm account identity independently before
+suspension. Use account status controls with a reason for reinstatement. Monitor
+queue age and storage growth of the large transfer index and security audit events.
+Before any real customer deployment, review retention, authentication, fraud thresholds
+and incident handling with qualified reviewers. Independent review is pending.

@@ -1,3 +1,4 @@
+import { installSecurity } from './security.js';
 import { installHolds } from './holds.js';
 import { installSchedules } from './schedules.js';
 import { installReporting } from './reporting.js';
@@ -303,7 +304,8 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
   }
   app.register(async scope => {
     await scope.register(rateLimit, { global: false });
-    installLogin(scope, pool);
+    installLogin(scope, pool, enrollment);
+    installSecurity(scope, pool, enrollment, authenticate);
     installSchedules(scope, pool, authenticate);
     installHolds(scope, pool, authenticate);
     installReporting(scope, pool, authenticate);

@@ -83,7 +83,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients', '014_documents', '015_schedules', '016_holds', '017_finance']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients', '014_documents', '015_schedules', '016_holds', '017_finance', '018_security', '019_risk']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -1719,5 +1719,142 @@ describe('Phase 2 financial controls', () => {
     const next = await owner.query(`SELECT ledger.daily_remaining($1,
       (date_trunc('day',now() AT TIME ZONE 'UTC')+interval '1 day') AT TIME ZONE 'UTC') AS remaining`,[a]);
     expect(next.rows[0].remaining).toBe('500000');
+  });
+});
+
+describe('Phase 3 security and risk', () => {
+  let pool: pg.Pool;
+  let app: ReturnType<typeof buildApp>;
+  let inbox = '';
+  beforeEach(() => {
+    pool = new pg.Pool({ connectionString: databaseUrl.href, options: '-c role=ledger_runtime' });
+    app = buildApp(pool, [{id:alice,token:'a'},{id:bob,token:'b'},{id:admin,token:'admin'}],false,
+      { sandbox:true, deliver:async (_,__,code) => { inbox=code; } });
+  });
+  afterEach(async () => { await app.close(); await pool.end(); });
+  const post = (url:string, token:string, payload:object) => app.inject({
+    method:'POST',url,headers:{authorization:'Bearer '+token},payload });
+  const read = (url:string, token:string) => app.inject({url,headers:{authorization:'Bearer '+token}});
+  async function enroll() {
+    const username = 'case_'+alice.replaceAll('-','');
+    const password = randomUUID();
+    const { passwordHash } = await import('../src/auth.js');
+    const salt = Buffer.from(randomUUID().replaceAll('-',''),'hex');
+    await owner.query('INSERT INTO ledger.credentials VALUES ($1,$2,$3,$4)',[alice,username,salt,await passwordHash(password,salt)]);
+    await owner.query('INSERT INTO ledger.customer_profiles(user_id,email,display_name) VALUES ($1,$2,$3)',
+      [alice,username+'@example.org',username]);
+    return (code?:string, secret:string=password) => post('/sessions','guest',{username,password:secret,code});
+  }
+
+  test('a pause survives another request, expires and keeps existing sessions visible', async () => {
+    const login = await enroll();
+    const token = (await login()).json().token;
+    for (let i=0;i<5;i++) expect((await login(undefined,'wrong')).statusCode).toBe(401);
+    expect((await login()).json()).toEqual({error:'invalid_credentials'});
+    const view = (await read('/security',token)).json();
+    expect(view.activity[0].action).toBe('sign_in_paused');
+    expect(view.sessions).toHaveLength(1);
+    await owner.query("UPDATE ledger.login_protection SET paused_until=now()-interval '1 minute' WHERE person=$1",[alice]);
+    expect((await login()).statusCode).toBe(201);
+  },15000);
+
+  test('session controls isolate users and preserve the current login', async () => {
+    const login = await enroll();
+    const token = (await login()).json().token;
+    const other = (await login()).json().token;
+    const view = await read('/security',token);
+    expect(view.body).not.toContain(other);
+    expect(view.body).not.toContain('hash');
+    const target = view.json().sessions.find((s:{current:boolean})=>!s.current);
+    expect((await post('/security/revoke','b',{sessionId:target.id})).statusCode).toBe(401);
+    expect((await post('/security/revoke',token,{sessionId:target.id})).json().count).toBe(1);
+    expect((await read('/security',other)).statusCode).toBe(401);
+    await login();
+    expect((await post('/security/revoke',token,{})).json().count).toBe(1);
+    expect((await read('/security',token)).json().sessions).toHaveLength(1);
+  });
+
+  test('mailbox confirmation is session bound and sign-in codes expire and work once', async () => {
+    const login = await enroll();
+    const one = (await login()).json().token;
+    const two = (await login()).json().token;
+    const path = '/security/email-check';
+    expect((await post(path,one,{})).statusCode).toBe(202);
+    const change = inbox;
+    expect((await post(path,two,{code:change})).statusCode).toBe(400);
+    expect((await post(path,one,{code:change})).json()).toEqual({enabled:true});
+    expect((await post(path,one,{code:change})).statusCode).toBe(400);
+    expect((await read('/security',two)).statusCode).toBe(401);
+    expect((await login()).json()).toEqual({delivery:'local'});
+    await owner.query('UPDATE ledger.login_protection SET login_expiry=now() WHERE person=$1',[alice]);
+    expect((await login(inbox)).statusCode).toBe(401);
+    await login();
+    const challenge = inbox;
+    const results = await Promise.all([login(challenge),login(challenge)]);
+    expect(results.map(r=>r.statusCode).sort()).toEqual([201,401]);
+    await post(path,one,{});
+    expect((await post(path,one,{code:inbox})).json()).toEqual({enabled:false});
+    expect((await login()).statusCode).toBe(201);
+  },15000);
+
+  test('four simultaneous large payments produce three postings and one replayable risk rejection', async () => {
+    await command(runtime,{actor:admin,type:'deposit',destination:a,amount:'120000'});
+    const clients = await Promise.all(Array.from({length:4},()=>client(true)));
+    const keys = clients.map(()=>randomUUID());
+    const results = await Promise.all(clients.map((db,i)=>transfer('20000',keys[i],db)));
+    const index = results.findIndex(r=>r.rejection_code==='rapid_transfers');
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(results.filter(r=>r.outcome==='posted')).toHaveLength(3);
+    expect(await transfer('20000',keys[index])).toEqual(results[index]);
+    expect(await balances(a,b)).toEqual(['69700','60000']);
+    const blocked = results[index].id;
+    expect((await owner.query('SELECT FROM ledger.journals WHERE operation_id=$1',[blocked])).rowCount).toBe(0);
+    expect((await owner.query('SELECT signal FROM ledger.risk_cases WHERE operation_id=$1',[blocked])).rows)
+      .toEqual([{signal:'rapid_transfers'}]);
+    expect((await owner.query('SELECT principal FROM ledger.daily_spend WHERE wallet=$1',[a])).rows[0].principal).toBe('60000');
+    await owner.query("UPDATE ledger.large_transfers SET posted_at=now()-interval '61 seconds' WHERE wallet=$1",[a]);
+    expect((await transfer('20000')).outcome).toBe('posted');
+  });
+
+  test('high value alerts are atomic with posting and private to administrators', async () => {
+    await command(runtime,{actor:admin,type:'deposit',destination:a,amount:'200000'});
+    await runtime.query('BEGIN');
+    const undone = await transfer('100000');
+    await runtime.query('ROLLBACK');
+    expect((await owner.query('SELECT FROM ledger.risk_cases WHERE operation_id=$1',[undone.id])).rowCount).toBe(0);
+    const key = randomUUID();
+    const paid = await transfer('100000',key);
+    expect(await transfer('100000',key)).toEqual(paid);
+    expect((await read('/admin/risk','a')).statusCode).toBe(403);
+    const cases = (await read('/admin/risk','admin')).json();
+    expect(cases.filter((item:{operationId:string})=>item.operationId===paid.id))
+      .toMatchObject([{signal:'high_value',outcome:'posted'}]);
+    await expect(runtime.query('SELECT * FROM ledger.risk_cases')).rejects.toMatchObject({code:'42501'});
+  });
+
+  test('only the sender reports, duplicate reports keep evidence, one reviewer can suspend once', async () => {
+    const paid = await transfer();
+    const path = '/transfers/'+paid.id+'/report';
+    expect((await post(path,'b',{reason:'test'})).statusCode).toBe(404);
+    expect((await post(path,'a',{reason:' '})).statusCode).toBe(400);
+    const ticket = (await post(path,'a',{reason:'Unexpected'})).json().id;
+    expect((await post(path,'a',{reason:'Second'})).json().id).toBe(ticket);
+    const url = '/admin/risk/'+ticket+'/review';
+    const body = {decision:'suspend',reason:'Verified with customer'};
+    expect((await post(url,'a',body)).statusCode).toBe(403);
+    const secondAdmin = (await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ($1,'admin') RETURNING id",[randomUUID()])).rows[0].id;
+    const first = await client(true), second = await client(true);
+    await first.query('BEGIN');
+    await first.query("SELECT ledger.review_case($1,$2,'suspend',$3)",[admin,ticket,body.reason]);
+    const competing = second.query("SELECT ledger.review_case($1,$2,'close','Confirmed') AS ok",[secondAdmin,ticket]);
+    await waitUntilBlocked(second,first);
+    await first.query('COMMIT');
+    expect((await competing).rows[0].ok).toBe(false);
+    expect((await post(url,'admin',body)).statusCode).toBe(200);
+    expect((await post(url,'admin',{...body,decision:'close'})).statusCode).toBe(409);
+    expect((await read('/admin/risk?state=reviewed','admin')).json()[0]).toMatchObject({report:'Unexpected',decision:'suspend'});
+    expect((await owner.query("SELECT FROM ledger.audit_events WHERE account_id=$1 AND action='risk_reviewed'",[a])).rowCount).toBe(1);
+    expect((await transfer('1')).rejection_code).toBe('account_suspended');
+    expect(await balances(a,b)).toEqual(['7000','3000']);
   });
 });

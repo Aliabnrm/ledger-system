@@ -114,3 +114,13 @@ locking, replay and balanced posting. Use a new migration. Preserve prior activi
 Show fees before confirmation, remaining daily capacity and refundable principal.
 Test competing refunds, reversals, spending at the limit, holds, retries, permissions,
 statements and accessible browser flows. Verify the Desktop upgrade without moving funds.
+
+## Sprint 15 · Phase 3 security, risk and fraud prevention
+
+Protect password sign-in across API processes, let verified customers opt into email
+confirmation at sign-in, and give every password user visibility and control over
+active sessions. Detect high-value transfers, prevent rapid repeated large debits
+under concurrent load, and let senders report a payment. Give admins a private
+review queue with evidence, auditable decisions and atomic suspension. Preserve
+replay, refunds, journal integrity and historical balances. Verify using temporary
+databases, mobile and desktop browser checks and a reversible local upgrade.

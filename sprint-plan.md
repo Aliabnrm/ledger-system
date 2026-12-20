@@ -176,3 +176,24 @@ override. A replay returns the same operation. Changing the payload returns 409.
 GET /operations/:id includes feeCents and refundedCents. Filter history with type=refund.
 GET /dashboard provides dailyRemainingCents, dailyLimitCents, feeThresholdCents
 and transferFeeCents on each account. Verify the dashboard again after midnight UTC.
+
+## Sprint 15 · Phase 3 security, risk management and fraud prevention
+
+Protect sign-ins with an account cooldown, optional verified email codes and remote
+sign-out. Provide a personal security history. Monitor posted transfers of $1,000
+or more. Block a fourth transfer of at least $200 from one account in a rolling
+minute after three qualifying postings. Accept one sender report per posted
+transfer. Give administrators a review queue and a choice to close a case or
+suspend the source account with a reason. No decision moves money.
+
+GET /security lists current password sessions and 15 recent security events.
+POST /security/revoke takes sessionId or an empty object for all other sessions.
+POST /security/email-check takes an empty object to request a mailbox confirmation,
+then code to toggle the setting and end other sessions. POST /sessions may return
+202 with delivery. Repeat the username and password with the newest code for 201.
+Five failures within ten minutes pause password sign-in for ten minutes.
+
+POST /transfers/:id/report accepts reason, a nonblank string up to 500 characters.
+GET /admin/risk?state=open lists the oldest 50 unresolved cases. Use state=reviewed
+for the last 50 decisions. POST /admin/risk/:id/review requires decision (close or
+suspend) and reason. An identical retry is safe. A conflicting decision returns 409.

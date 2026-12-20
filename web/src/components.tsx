@@ -1,3 +1,4 @@
+import { ReportTransfer } from './Risk';
 import { refundable } from './Finance';
 import { ReceiptFile } from './Reports';
 import { Destination, resolveRecipient, recipientName } from './Recipients';
@@ -262,6 +263,9 @@ export function OperationDetail({ token, id, user, refresh, close, reverse, refu
         <li key={index}><span>{entry.side}<code>{entry.kind === 'fee_revenue' ? 'Fee revenue' : shortId(entry.accountId)}</code></span><strong>{money(entry.amountCents)}</strong></li>)}</ul>
         : <p className="muted">This operation has no posted entries.</p>}
       {user.role === 'customer' && detail.entries.length > 0 && <p className="small muted">This view contains entries for your accounts.</p>}
+      {user.role === 'customer' && detail.status === 'posted' && detail.type === 'transfer' &&
+        detail.entries.some(entry => entry.accountId === detail.sourceAccountId && entry.side === 'debit') &&
+        <ReportTransfer token={token} id={id} />}
       {user.role === 'customer' && refundable(detail) > 0n &&
         detail.entries.some(entry => entry.accountId === detail.destinationAccountId && entry.side === 'credit') &&
         <button className="secondary" onClick={() => refund(detail)}>Issue refund</button>}

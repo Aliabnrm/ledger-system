@@ -2,7 +2,31 @@
 
 This learning project contains a PostgreSQL ledger and a Fastify API for opening accounts, reading balances, and transferring money. The API accepts password sessions and listens on 127.0.0.1. Explicit demo mode also supports Alice’s original demo token. Administrators can fund accounts and change their status.
 
-[Engineering prompts for all fourteen sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+[Engineering prompts for all fifteen sprints](sprint-prompts.md) · [Sprint plan](sprint-plan.md) · [Architecture decisions](system-design.md)
+
+## Sprint 15 · Phase 3 security and fraud review
+
+Use the [upgrade guide](operations.md#phase-3-upgrade) for an existing demo.
+
+1. Open **Security** to check recent activity and active password sessions. Sign in
+   separately in a second browser and end that session from the first browser.
+   The second session loses access on its next request.
+2. A newly registered customer with verified email can enable the optional email
+   check. In local demo mode read the latest code from .local-mail.txt. Confirm
+   the change, sign out and sign back in with the password and a fresh code.
+   Seeded demo users have no verified mailbox.
+3. As Alice, send Bob $10. Open **Activity → View → Report a transfer** and add a
+   brief reason. Keep passwords, codes and other sensitive data out of the report.
+4. As admin, open **Operations → Risk review**, inspect the payment and choose
+   **Review case → Close without changes**. Record a reason and check Reviewed cases.
+   The payment remains posted. Suspension blocks both credits and debits until an
+   administrator restores the account in Overview.
+5. In a funded test account, send $200 four times within a minute. The first three
+   payments cost $603 in total. The fourth is rejected with no additional debit.
+   A single posted payment of $1,000 or more creates a review case automatically.
+
+These are simulation defaults. See [the sprint contract](sprint-plan.md) and
+[design decisions](system-design.md) for the exact boundaries.
 
 ## Sprint 14 · Phase 2 financial features
 
@@ -157,7 +181,7 @@ Use Change account status in Overview for suspension and reactivation. Add funds
 TEST_DATABASE_URL="postgresql://$(id -un)@127.0.0.1:55440/postgres" npm run verify:ui
 ```
 
-The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing Sprint 6 installations need migrations 010 through 017 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
+The browser check uses an installed Chrome by default. To use an installed Playwright Chromium, set UI_BROWSER_CHANNEL=chromium after `npx playwright install chromium`. Existing Sprint 6 installations need migrations 010 through 019 as the database owner. The local web setup applies it when needed. Fresh demo setup includes every migration.
 
 See [the UI structure and design system](web/DESIGN.md) and [ADR-09](system-design.md#adr-09--same-origin-react-interface-and-durable-client-intent). Browser verification covers the tested paths. Independent human review remains pending.
 
@@ -227,7 +251,7 @@ The walkthrough upgrades an existing demo database if needed and starts its own 
 | GET /accounts/{id} | Returns the balance in cents. Private and missing accounts both return 404. |
 | DELETE /sessions/current | Revokes the supplied session and returns 204. Reusing it returns 401. |
 
-Upgrade an older installation through migration 017 before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Self-service enrollment always creates a customer.
+Upgrade an older installation through migration 019 before starting the updated server. Session-only mode uses DEMO_MODE=false. The walkthrough provisions local users for the exercise. Self-service enrollment always creates a customer.
 
 ## Walk through an account
 

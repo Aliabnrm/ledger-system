@@ -241,3 +241,35 @@ it under the source account lock, then update it in the same transaction as the
 journal. Use the journal timestamp after lock acquisition for both. Count principal
 only, including transfers between a customer's own accounts. Returning money never
 restores the allowance. The release check compares this cache with posted journals.
+
+## ADR-17 · Personal security
+
+PostgreSQL serializes sign-in results on the credential row across API instances.
+The application still checks passwords with scrypt and rate limits the endpoint.
+Return the same failure for unknown users, invalid credentials and paused sign-ins.
+A pause affects new sign-ins and expires after ten minutes. Password reset invalidates
+codes, sessions and failed attempts while retaining the email preference.
+
+The change challenge belongs to the initiating password session. Sign-in and change
+codes are distinct, single-use, expire in 15 minutes and are stored as digests.
+The API never returns a session until the required checks pass. Ending other sessions
+uses separate public UUIDs and excludes the caller. Demo script tokens remain separate.
+Email verification depends on mailbox security and shares the password recovery
+channel. It cannot provide phishing-resistant authentication.
+
+## ADR-18 · Payment screening and investigation
+
+Apply screening inside the same locked posting path used by transfers, holds,
+scheduled payments and requests. An indexed projection records qualifying outgoing
+transfers of at least $200. The fourth in a rolling 60 seconds receives a durable
+rejection before daily spend, fees and journals. Existing balance and daily limit
+checks take precedence. Replaying the operation preserves the rejection. The
+window counts posted principal even if later returned. Refunds and reversals are
+separate compensation operations. Amounts below the threshold are outside this rule.
+
+Create cases atomically with qualifying outcomes. A posted transfer of at least
+$1,000 triggers human review. A sender report is independent of automatic flags.
+One row per operation and signal preserves the first report. Only administrators
+can read cases. Row locking ensures a single decision and atomic status change
+with an audit event. A decision never changes the original journal. These rules
+can miss fraud and can flag legitimate payments. Review thresholds before deployment.

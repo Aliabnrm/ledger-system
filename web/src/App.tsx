@@ -1,3 +1,5 @@
+import { Security } from './Security';
+import { RiskQueue } from './Risk';
 import { PaymentCost } from './Finance';
 import { Holds, HoldReview } from './Holds';
 import { Schedules, scheduleTime } from './Schedules';
@@ -51,6 +53,7 @@ export default function App() {
   const [review, setReview] = useState<Intent | null>(null);
   const [pending, setPending] = useState<Intent | null>(null);
   const [busy, setBusy] = useState(false);
+  const [security, setSecurity] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [loading, setLoading] = useState(Boolean(token));
   const [notice, setNotice] = useState('');
@@ -106,8 +109,9 @@ export default function App() {
     return () => controller.abort();
   }, [user?.id, version]);
 
-  async function login(username: string, password: string) {
-    const session = await request<{ token: string }>(null, '/sessions', { method: 'POST', body: JSON.stringify({ username, password }) });
+  async function login(username: string, password: string, code?: string) {
+    const session = await request<{ token: string } | { delivery: 'email' | 'local' }>(null, '/sessions', { method: 'POST', body: JSON.stringify({ username, password, code }) });
+    if ('delivery' in session) return session.delivery;
     sessionStorage.setItem('ledger.token', session.token);
     setError(''); setNotice(''); setToken(session.token); setPage('overview');
   }
@@ -119,7 +123,7 @@ export default function App() {
       if (!(error instanceof ApiError && error.status === 401)) { setError(message(error)); setBusy(false); return; }
     }
     sessionStorage.removeItem('ledger.token');
-    setLinkedRequest(''); setShowProfile(false); setToken(null); setUser(null); setAccounts([]); setMonths([]); setPending(null); setPage('overview');
+    setLinkedRequest(''); setSecurity(false); setShowProfile(false); setToken(null); setUser(null); setAccounts([]); setMonths([]); setPending(null); setPage('overview');
     setDetailId(null); setReview(null); setAction(null); setBusy(false); setError(''); setNotice('');
   }
   async function execute(intent: Intent) {
@@ -199,7 +203,7 @@ export default function App() {
       </div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><span>{admin ? 'Administration' : 'Personal workspace'}</span><span className="topbar-user">
+      <header className="topbar"><button className="text-button" onClick={() => setSecurity(true)}>Security</button><span className="topbar-user">
         {!admin && <Notifications token={token} version={version} open={setDetailId} />}
         {user.email ? <button className="text-button" onClick={() => setShowProfile(true)}>My profile</button> : user.username}<span className="avatar small-avatar">{user.username[0].toUpperCase()}</span><button className="text-button mobile-signout" disabled={busy} onClick={() => void logout()}>Sign out</button></span></header>
       <main id="main" className="main-content" tabIndex={-1}>
@@ -245,6 +249,7 @@ export default function App() {
           blocked={!!pending || busy} open={setDetailId} version={version} changed={() => setVersion(v => v+1)} />}
         {page === 'requests' && !admin && <Requests key={linkedRequest} initial={linkedRequest} token={token} accounts={accounts}
           selected={selected} version={version} blocked={!!pending || busy} onReview={setReview} />}
+        {page === 'operations' && admin && <RiskQueue token={token} version={version} open={setDetailId} changed={() => setVersion(v => v+1)} />}
         {page === 'operations' && admin && <Admin token={token} accounts={accounts} version={version} open={setDetailId} />}
         <footer className="page-footer"><span>Ledger financial simulation</span><span>Amounts shown in USD</span></footer>
       </main>
@@ -264,6 +269,7 @@ export default function App() {
         <button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save status'}</button>
       </form> : <PaymentForm token={token} accounts={accounts} kind={action} source={selected} original={original} onReview={setReview} />}
     </Modal>}
+    {security && <Security token={token} email={user.email} close={() => setSecurity(false)} />}
     {showProfile && <Profile token={token} user={user} close={() => setShowProfile(false)}
       saved={updated => { setUser(updated); setShowProfile(false); setNotice('Profile saved.'); }} />}
     {review && <Modal title={review.path.startsWith('/holds') ? 'Review hold' : review.path === '/schedules' ? 'Review schedule' : 'Review payment'} close={() => setReview(null)}>

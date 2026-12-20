@@ -36,6 +36,11 @@ try {
   if (!(await owner.query("SELECT to_regprocedure('ledger.transfer_policy()') AS installed")).rows[0].installed) {
     await owner.query(await readFile(new URL('../db/017_finance.sql', import.meta.url), 'utf8'));
   }
+  for (const [table, migration] of [['login_protection','018_security'], ['risk_cases','019_risk']]) {
+    if (!(await owner.query('SELECT to_regclass($1) AS installed', ['ledger.' + table])).rows[0].installed) {
+      await owner.query(await readFile(new URL('../db/' + migration + '.sql', import.meta.url), 'utf8'));
+    }
+  }
   await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin') ON CONFLICT DO NOTHING");
   if (existing) {
     console.log('Existing web demo credentials are in .demo-web.json. Account balances retain your earlier activity.');

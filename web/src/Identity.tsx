@@ -4,8 +4,9 @@ import { Modal } from './components';
 import type { User } from './types';
 
 type Mode = 'login' | 'register' | 'reset';
-export function Login({ onLogin }: { onLogin: (username: string, password: string) => Promise<void> }) {
+export function Login({ onLogin }: { onLogin: (username: string, password: string, code?: string) => Promise<'email' | 'local' | undefined> }) {
   const [mode, setMode] = useState<Mode>('login');
+  const [challenge, setChallenge] = useState<'local' | 'email'>();
   const [delivery, setDelivery] = useState<'local' | 'email'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -16,7 +17,7 @@ export function Login({ onLogin }: { onLogin: (username: string, password: strin
   const action = login ? 'Sign in' : !delivery ? 'Send code' : register ? 'Verify and create wallet' : 'Save new password';
 
   function go(next: Mode, info = '') {
-    setMode(next);
+    setMode(next); setChallenge(undefined);
     setDelivery(undefined);
     setError('');
     setNotice(info);
@@ -31,7 +32,7 @@ export function Login({ onLogin }: { onLogin: (username: string, password: strin
     const path = register ? '/registrations' : '/password-resets';
     try {
       if (login) {
-        await onLogin(value('username'), value('password'));
+        setChallenge(await onLogin(value('username'), value('password'), challenge ? value('code').trim() : undefined));
       } else if (!delivery) {
         const result = await request<{ delivery: 'local' | 'email' }>(null, path, {
           method: 'POST', body: JSON.stringify({ email: value('email').trim() }),
@@ -61,6 +62,11 @@ export function Login({ onLogin }: { onLogin: (username: string, password: strin
         {login ? <>
           <label>Username<input name="username" autoComplete="username" required autoFocus /></label>
           <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+          {challenge && <>
+            <p role="status">{challenge === 'local' ? 'Copy the sign-in code from .local-mail.txt.' : 'Check your email for the sign-in code.'} It expires in 15 minutes.</p>
+            <label>Sign-in code<input name="code" required autoComplete="one-time-code" autoFocus /></label>
+            <button type="button" className="text-button" onClick={() => setChallenge(undefined)}>Restart sign-in</button>
+          </>}
         </> : !delivery ? <>
           <p className="muted">{register ? 'Verify your email to open a simulated USD account.' : 'Enter the email you verified when joining Ledger.'}</p>
           <label>Email address<input name="email" type="email" autoComplete="email" required maxLength={254} autoFocus /></label>
