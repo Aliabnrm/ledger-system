@@ -183,3 +183,19 @@ only for claiming work. A short lease and per-attempt token fence stale workers.
 statement snapshot feeds both files. Store them together for 24 hours in PostgreSQL for
 atomic access control and expiry. Bound work to 5,000 movements per month and fail
 explicitly above that. Revisit object storage and streaming for larger workloads.
+
+## ADR-14 · Commit a scheduled occurrence with its transfer
+
+A process timer alone forgets due dates on restart. Store the original UTC anchor, next
+due date and version in PostgreSQL. A dedicated loop in the existing worker claims one
+due row with [FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/17/sql-select.html#SQL-FOR-UPDATE-SHARE).
+Use this only for queue consumption. A control action waits for the same row and checks
+the reviewed version. Posting, recording the run and advancing the schedule share a single
+transaction. A crash rolls back all three or leaves all three committed. A private per-schedule
+key and occurrence timestamp distinguish scheduled postings from ordinary HTTP retries.
+
+Funds are checked at execution. A business rejection is final for that date. A database
+abort leaves the occurrence due. Skip occurrences at least 24 hours late. Resume at the
+next future date without charging paused dates. An elapsed one-time schedule can only be
+cancelled when paused. Monthly dates use the original day clamped to each UTC month's end.
+Reminders are derived from active rows, so pausing or cancelling removes them immediately.

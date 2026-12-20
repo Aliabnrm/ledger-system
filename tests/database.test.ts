@@ -83,7 +83,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients', '014_documents']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients', '014_documents', '015_schedules']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -1285,5 +1285,133 @@ describe('notifications and reports', () => {
     const empty = await queue(wallet,'2000-01');
     expect((await processDocument(pool))?.outcome).toBe('ready');
     expect((await read(empty)).toString().trim().split('\r\n')).toHaveLength(3);
+  });
+});
+
+describe('scheduled transfers', () => {
+  const create = async (cadence = 'once', amount = '1250') => {
+    const id = randomUUID();
+    await runtime.query("SELECT ledger.create_schedule($1,$2,$3,$4,$5,now()+interval '1 hour',$6)",
+      [alice,id,a,b,amount,cadence]);
+    return id;
+  };
+  const due = async (id: string, age = '1 second') => {
+    await owner.query('UPDATE ledger.schedules SET first_at=now()-$2::interval,next_at=now()-$2::interval WHERE id=$1',[id,age]);
+  };
+  const run = async (db = runtime) => (await db.query('SELECT ledger.run_schedule() AS result')).rows[0].result;
+  const view = async () => (await runtime.query('SELECT ledger.list_schedules($1) AS plans',[alice])).rows[0].plans[0];
+  const control = async (id:string, action:string, version:number) =>
+    (await runtime.query('SELECT ledger.control_schedule($1,$2,$3,$4) AS plan',[alice,id,action,version])).rows[0].plan;
+
+  test('requires a customer, future UTC time, same immutable retry payload and owned source', async () => {
+    const pool = new pg.Pool({connectionString:databaseUrl.href,options:'-c role=ledger_runtime'});
+    const api = buildApp(pool,[{token:'a',id:alice},{token:'b',id:bob},{token:'admin',id:admin}],false);
+    const body = {id:randomUUID(),sourceAccountId:a,destinationAccountId:b,amountCents:'1000',frequency:'daily',
+      firstAt:new Date(Date.now()+3600000).toISOString()};
+    const post = (token:string, payload:object = body) => api.inject({ method:'POST',url:'/schedules',
+      headers:{authorization:'Bearer '+token},payload });
+    try {
+      expect((await post('admin')).statusCode).toBe(403);
+      expect((await post('b')).statusCode).toBe(422);
+      expect((await post('a',{...body,firstAt:'2000-01-01T00:00:00Z'})).statusCode).toBe(422);
+      expect((await post('a',{...body,frequency:'hourly'})).statusCode).toBe(400);
+      expect((await post('a',{...body,amountCents:'9223372036854775808'})).statusCode).toBe(400);
+      const accepted = await post('a');
+      expect(accepted.statusCode).toBe(201);
+      expect((await post('a')).json()).toEqual(accepted.json());
+      expect((await post('a',{...body,amountCents:'2'})).statusCode).toBe(409);
+      const headers = {authorization:'Bearer b'};
+      expect((await api.inject({url:'/schedules',headers})).json()).toEqual([]);
+      expect((await api.inject({method:'PATCH',url:'/schedules/'+body.id,headers,payload:{action:'cancel',version:1}})).statusCode).toBe(409);
+      expect(await run()).toBeNull();
+      expect(await balances(a,b)).toEqual(['10000','0']);
+    } finally { await api.close(); await pool.end(); }
+  });
+
+  test('uncommitted work is skipped, rollback retries, committed execution is unique', async () => {
+    const id = await create();
+    await due(id);
+    const first = await client(true);
+    const second = await client(true);
+    await first.query('BEGIN');
+    expect((await run(first)).outcome).toBe('posted');
+    expect(await run(second)).toBeNull();
+    await first.query('ROLLBACK');
+    const results = await Promise.all([run(first),run(second)]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await run()).toBeNull();
+    expect(await view()).toMatchObject({state:'completed',nextAt:null,lastRun:{outcome:'posted'}});
+    expect(await balances(a,b)).toEqual(['8750','1250']);
+    expect((await owner.query('SELECT FROM ledger.operations WHERE reason=$1',['schedule:'+id])).rowCount).toBe(1);
+  });
+
+  test('competing cancellation sees a changed version after the due payment wins', async () => {
+    const id = await create('weekly');
+    await due(id);
+    const worker = await client(true);
+    const customer = await client(true);
+    await worker.query('BEGIN');
+    await run(worker);
+    const stale = customer.query("SELECT ledger.control_schedule($1,$2,'cancel',1) AS plan",[alice,id]);
+    await waitUntilBlocked(customer,worker);
+    await worker.query('COMMIT');
+    expect((await stale).rows[0].plan).toBeNull();
+    expect((await control(id,'cancel',2)).state).toBe('cancelled');
+    expect(await balances(a,b)).toEqual(['8750','1250']);
+  });
+
+  test('reminders follow controls and resume skips paused dates', async () => {
+    const id = await create('daily');
+    const reminders = async () => (await runtime.query('SELECT ledger.inbox($1) AS inbox',[alice])).rows[0].inbox.upcoming;
+    expect(await reminders()).toHaveLength(1);
+    expect((await control(id,'pause',1)).state).toBe('paused');
+    expect(await reminders()).toEqual([]);
+    await due(id,'3 days');
+    expect(await run()).toBeNull();
+    const resumed = await control(id,'resume',2);
+    expect(Date.parse(resumed.nextAt)).toBeGreaterThan(Date.now());
+    expect(await control(id,'pause',2)).toBeNull();
+    expect((await control(id,'cancel',3)).state).toBe('cancelled');
+    expect(await control(id,'resume',4)).toBeNull();
+    expect(await balances(a,b)).toEqual(['10000','0']);
+  });
+
+  test('declines never debit, recur on the next date and alert only the sender', async () => {
+    const id = await create('monthly','10001');
+    await due(id);
+    expect((await run()).outcome).toBe('rejected');
+    expect(await run()).toBeNull();
+    expect(await view()).toMatchObject({state:'active',lastRun:{reason:'insufficient_funds'}});
+    expect((await runtime.query('SELECT ledger.inbox($1) AS feed',[alice])).rows[0].feed.items[0].status).toBe('rejected');
+    expect((await runtime.query('SELECT ledger.inbox($1) AS feed',[bob])).rows[0].feed.items).toEqual([]);
+    const once = await create();
+    await due(once);
+    await runtime.query("SELECT ledger.set_account_status($1,$2,'suspended','review')",[admin,b]);
+    expect((await run()).outcome).toBe('rejected');
+    const rows = (await runtime.query('SELECT ledger.list_schedules($1) AS plans',[alice])).rows[0].plans;
+    expect(rows[1]).toMatchObject({state:'failed',lastRun:{reason:'account_suspended'}});
+    expect(await balances(a,b)).toEqual(['10000','0']);
+  });
+
+  test('downtime skips stale one-offs and runs only the latest eligible daily occurrence', async () => {
+    const id = await create();
+    await due(id,'2 days');
+    expect((await run()).outcome).toBe('skipped');
+    expect((await view()).state).toBe('expired');
+    const daily = await create('daily');
+    await due(daily,'10 days 1 hour');
+    expect((await run()).outcome).toBe('skipped');
+    expect((await run()).outcome).toBe('posted');
+    expect(await run()).toBeNull();
+    expect(await balances(a,b)).toEqual(['8750','1250']);
+  });
+
+  test('UTC recurrence preserves original month end and exact daily and weekly boundaries', async () => {
+    const next = async (cadence:string, after:string) => (await owner.query(
+      "SELECT ledger.next_due('2028-01-31T12:30:00Z',$1,$2) AS due",[cadence,after])).rows[0].due.toISOString();
+    expect(await next('monthly','2028-01-31T12:30:00Z')).toBe('2028-02-29T12:30:00.000Z');
+    expect(await next('monthly','2028-02-29T12:30:00Z')).toBe('2028-03-31T12:30:00.000Z');
+    expect(await next('weekly','2028-01-31T12:30:00Z')).toBe('2028-02-07T12:30:00.000Z');
+    expect(await next('daily','2028-01-31T12:30:00Z')).toBe('2028-02-01T12:30:00.000Z');
   });
 });

@@ -1,3 +1,4 @@
+import { processSchedule } from '../src/schedules.js';
 import { processReceipt } from '../src/receipts.js';
 import { processDocument } from '../src/documents.js';
 import { randomUUID } from 'node:crypto';
@@ -278,6 +279,61 @@ try {
   expect(await bob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   const reportsAccess = await new AxeBuilder({ page: bob }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(reportsAccess.violations, JSON.stringify(reportsAccess.violations)).toEqual([]);
+  await button(bob,'Schedules').click();
+  const firstAt = await bob.evaluate(() => {
+    const local = new Date(Date.now()+3600000);
+    return new Date(local.getTime()-local.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  });
+  await bob.getByLabel('To account', {exact:true}).fill('@alice');
+  await bob.getByLabel('Amount in USD',{exact:true}).fill('2.34');
+  await bob.getByLabel('First payment (local time)').fill(firstAt);
+  await bob.getByLabel('Repeat',{exact:true}).selectOption('weekly');
+  await button(bob,'Review schedule').click();
+  await expect(bob.getByRole('dialog')).toContainText('Schedule $2.34 to @alice');
+  await expect(bob.getByRole('dialog')).toContainText('UTC');
+  const attempts: string[] = [];
+  await bob.route('**/schedules',async route => {
+    if (route.request().method() === 'POST') {
+      attempts.push(route.request().postDataJSON().id);
+      if (attempts.length === 1) {
+        await route.fetch();
+        await route.abort('failed');
+        return;
+      }
+    }
+    await route.continue();
+  });
+  await button(bob,'Confirm schedule').click();
+  await expect(button(bob,'Retry original request')).toBeVisible();
+  await bob.reload();
+  await button(bob,'Retry original request').click();
+  await expect(bob.locator('.schedule-card')).toHaveCount(1);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toBe(attempts[1]);
+  await bob.getByRole('button', {name:/^Notifications/}).click();
+  await expect(bob.locator('.reminder')).toContainText('$2.34 to @alice');
+  await button(bob,'Close dialog').click();
+  await button(bob,'Pause').click();
+  await expect(button(bob,'Resume')).toBeVisible();
+  await button(bob,'Resume').click();
+  await expect(button(bob,'Pause')).toBeVisible();
+  await bob.screenshot({path:'work/ui-schedules.png',fullPage:true});
+  expect(await bob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const scheduleAccess = await new AxeBuilder({page:bob}).withTags(['wcag2a','wcag2aa']).analyze();
+  expect(scheduleAccess.violations,JSON.stringify(scheduleAccess.violations)).toEqual([]);
+  // Advance only the isolated fixture to avoid waiting an hour.
+  await owner.query("UPDATE ledger.schedules SET first_at=now()-interval '1 second',next_at=now()-interval '1 second' WHERE id=$1",[attempts[0]]);
+  expect((await processSchedule(pool)).outcome).toBe('posted');
+  expect(await processSchedule(pool)).toBeNull();
+  await button(bob,'Refresh').click();
+  await button(bob,'View transaction').click();
+  await expect(bob.getByRole('dialog')).toContainText('$2.34');
+  await button(bob,'Close dialog').click();
+  await button(bob,'Cancel schedule').click();
+  await button(bob,'Confirm cancellation').click();
+  await expect(bob.locator('.schedule-card')).toContainText('cancelled');
+  await button(bob,'Overview').click();
+  await expect(bob.getByTestId('total-balance')).toHaveText('$15.00');
   await bob.getByRole('button', { name: 'Sign out', exact: true }).filter({ visible: true }).click();
   await expect(bob.getByRole('heading', { name: 'Sign in to Ledger' })).toBeVisible();
   await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin')");
@@ -317,7 +373,7 @@ try {
   await expect(bob.getByLabel('Display name')).toHaveValue('Taylor');
   expect(issues).toEqual([]);
   expect((await owner.query('SELECT ledger.reconciliation_count() AS count')).rows[0].count).toBe(0);
-  console.log('Browser checks passed: inbox, PDF and CSV downloads, saved recipients, QR round trip, link sign-in, request recovery, dashboard charts, month selection, drill-down, signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
+  console.log('Browser checks passed: schedule recovery, reminders, controls, execution, inbox, PDF and CSV downloads, saved recipients, QR round trip, link sign-in, request recovery, dashboard charts, month selection, drill-down, signup, profile, password reset, sign-in, exact payment, response loss and reload, same-key retry, filters, suspension, reversal, funding, audit, permissions, mobile layout and accessibility.');
 } finally {
   await browser?.close();
   await app.close();

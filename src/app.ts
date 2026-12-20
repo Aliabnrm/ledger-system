@@ -1,3 +1,4 @@
+import { installSchedules } from './schedules.js';
 import { installReporting } from './reporting.js';
 import { installRecipients, type RequestPayment } from './recipients.js';
 import rateLimit from '@fastify/rate-limit';
@@ -287,6 +288,7 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
   app.register(async scope => {
     await scope.register(rateLimit, { global: false });
     installLogin(scope, pool);
+    installSchedules(scope, pool, authenticate);
     installReporting(scope, pool, authenticate);
     installRecipients(scope, pool, authenticate, postPayment);
     installIdentity(scope, pool, enrollment, authenticate);

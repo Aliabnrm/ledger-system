@@ -152,3 +152,45 @@ For rollback restore the previous worker, API and UI together. Keep the tables a
 receipt trigger to preserve events. Pending jobs resume after redeploying this version.
 Monitor storage during rollback since expiry cleanup pauses. Independent review pending.
 Trace a stale worker token through finish_document and verify owner checks on downloads.
+
+## Scheduled payments
+
+Apply db/015_schedules.sql once after 014 as owner. demo:web upgrades the local database.
+Rebuild and restart API and worker. The worker polls for due dates every second when idle
+in a separate loop from document rendering. Execution can be delayed by contention or downtime.
+The customer can close the browser. This is a local simulation and requires a running worker.
+
+POST /schedules with a customer session and a new UUID v4 as id. For example, replace
+the placeholder IDs and use a future instant.
+
+```json
+{
+  "id":"<new uuid>",
+  "sourceAccountId":"<owned wallet>",
+  "destinationAccountId":"<recipient wallet>",
+  "amountCents":"100",
+  "firstAt":"2027-01-31T09:00:00Z",
+  "frequency":"monthly"
+}
+```
+
+Reuse the identical body after a timeout. Never recreate an uncertain schedule under
+a fresh ID. GET /schedules shows active and paused plans (100 maximum combined) and
+the latest 50 terminal plans. PATCH /schedules/:id with {"action":"pause","version":1}
+uses the current version. Refresh after a conflict. Cancellation cannot recall a posted
+payment. Resuming skips elapsed dates. Cancel an overdue paused one-time plan.
+
+Daily and weekly repeats use fixed UTC time. Monthly repeats clamp to the last day
+where necessary, then return to the original UTC day. Local times can shift with
+daylight saving. The worker checks account status and funds at execution. Declines
+notify the owner and do not retry that occurrence. On restart, occurrences at least
+24 hours late are skipped as a group, with one skipped record at the first missed
+date. At most one more recent occurrence is due. A stale one-time plan expires.
+
+Inspect schedule_runs and the schedule audit events by scheduleId. Database errors
+roll back the claim and posting together. Persistent errors warrant investigation
+as a repeatedly failing oldest row can delay other plans. Do not manually post a
+replacement transfer. If rolling back, stop all new worker instances before restoring
+the prior app and worker. Preserve schedule rows. Review overdue active plans before
+restarting scheduling. Independent review pending. Inspect the cancellation race test
+and the single transaction in ledger.run_schedule().

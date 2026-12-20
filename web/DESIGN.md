@@ -65,3 +65,11 @@ Selecting an alert marks it read and opens the existing transaction details. Act
 shows monthly statement controls and recent jobs. Pending jobs poll every 1.5 seconds.
 Downloads use an authenticated fetch and short-lived browser object URLs. The worker
 renders the same USD values from a single account snapshot into both formats.
+
+## Scheduling
+
+Customers enter a local date and time. The review displays both local time and UTC,
+the fixed destination account and repeat frequency. Confirmation saves a stable request
+UUID in the existing pending-intent store. The page polls every ten seconds and presents
+the latest result, linked operation and allowed controls. The inbox shows upcoming
+payments for 24 hours. Declines are visible only to the schedule owner.

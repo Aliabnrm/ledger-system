@@ -89,3 +89,11 @@ transaction details. Provide downloadable receipts and matched PDF/CSV statement
 wallet and UTC month. Keep rendering off the posting path, authorize every download,
 and test duplicate delivery, stale jobs, privacy, exact cents, empty periods, reversals
 and actual browser downloads. Inspect rendered PDFs before handoff.
+
+## Sprint 12 · Scheduled payments
+
+Apply the shared prompt. Let a customer review one-time, daily, weekly and monthly
+transfers, see reminders and outcomes, pause, resume and cancel. Keep time and missed
+payment policy explicit. Prove that retries, overlapping workers, conflicting controls
+and a crash cannot duplicate a charge. Test authorization, late execution, month ends,
+insufficient funds, suspension, ledger reconciliation and the complete browser flow.

@@ -143,3 +143,12 @@ an issued receipt, or accountId and month (YYYY-MM) for both statement formats.
 GET /documents lists recent jobs. GET /documents/:id/:format retrieves a ready PDF or CSV.
 Only the customer who requested a job can access it. Monthly statements show posted ledger
 movements, opening balance, credits, debits and closing balance. No silent truncation.
+
+## Sprint 12 · Customer payment schedules
+
+POST /schedules takes id (client UUID v4), sourceAccountId, destinationAccountId,
+amountCents, firstAt (UTC) and frequency (once, daily, weekly, monthly).
+GET /schedules returns all live schedules and the latest 50 terminal schedules, including
+the last outcome. PATCH /schedules/:id takes action (pause, resume, cancel) and version.
+Upcoming active payments appear in Notifications within 24 hours. A posting, rejection
+or skipped date advances the schedule atomically. Controls and outcomes must be auditable.

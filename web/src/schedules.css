@@ -1,0 +1,16 @@
+.schedule-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); align-items: start; gap: 24px; }
+.schedule-card { padding: 18px; border: 1px solid var(--line); border-radius: 12px; gap: 10px; overflow-wrap: anywhere; }
+.schedule-card .split { flex-wrap: wrap; }
+.schedule-card strong { font-size: 20px; font-weight: 500; }
+.schedule-form input, .schedule-form select { max-width: 100%; }
+.status.failed, .status.expired { color: #922f22; background: #fff0ed; }
+.status.paused { background: #fff3df; color: #865719; }
+.reminder { padding: 14px; border-radius: 10px; background: #eff6f1; overflow-wrap: anywhere; }
+@media (max-width: 1000px) {
+  .schedule-grid { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .schedule-grid .form-padding { padding: 18px; }
+}
+@media (max-width: 760px) {
+  nav:has(button:nth-child(5)) { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 1px; }
+  nav button { padding: 8px 0; font-size: 10px; }
+}

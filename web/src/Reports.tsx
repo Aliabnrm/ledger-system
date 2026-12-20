@@ -1,20 +1,21 @@
+import { recipientName } from './Recipients';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, message, request } from './api';
 import { date, money, shortId } from './money';
-import type { Account } from './types';
+import type { Account, Recipient } from './types';
 import './reports.css';
 
 type Alert = {
-  operationId: string; type: string; amountCents: string; createdAt: string;
+  operationId: string; type: string; status: string; amountCents: string; createdAt: string;
   direction: 'internal' | 'outgoing' | 'incoming'; read: boolean;
 };
-type Inbox = { unread: number; items: Alert[] };
+type Inbox = { upcoming: { id: string; recipient: Recipient; amountCents: string; dueAt: string }[]; unread: number; items: Alert[] };
 type Job = {
   id: string; operationId: string | null; month: string | null; accountId: string | null;
   status: 'pending' | 'ready' | 'failed'; createdAt: string; expiresAt: string; failure: string | null;
 };
 
-function useFeed<T>(token: string, path: string, initial: T, delay: (data: T) => number, version: number) {
+export function useFeed<T>(token: string, path: string, initial: T, delay: (data: T) => number, version: number) {
   const [data, setData] = useState(initial);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -41,7 +42,7 @@ function useFeed<T>(token: string, path: string, initial: T, delay: (data: T) =>
 }
 
 export function useNotifications(token: string, version: number) {
-  return useFeed<Inbox>(token, '/notifications', { unread: 0, items: [] }, () => 15000, version);
+  return useFeed<Inbox>(token, '/notifications', { unread: 0, items: [], upcoming: [] }, () => 15000, version);
 }
 
 export function InboxList({ token, feed, open }: {
@@ -59,10 +60,15 @@ export function InboxList({ token, feed, open }: {
     <div className="split"><span className="muted small">Latest 50 · {feed.data.unread} unread</span>
       <button className="text-button" disabled={!feed.data.unread} onClick={() => void read()}>Mark all as read</button></div>
     {(feed.error || error) && <p role="alert" className="alert error">{feed.error || error}</p>}
+    {feed.data.upcoming.length > 0 && <h3>Due in the next 24 hours</h3>}
+    {feed.data.upcoming.map(item => <div key={item.id} className="reminder">
+      <strong>{money(item.amountCents)} to {recipientName(item.recipient)}</strong>
+      <p className="small muted">{date(item.dueAt)} local · Manage in Schedules</p>
+    </div>)}
     {!feed.data.items.length && !feed.error && <p>New receipts will appear here.</p>}
     {feed.data.items.map(item => <button key={item.operationId} className={'notification' + (item.read ? '' : ' unread')}
       onClick={() => void read(item.operationId)}>
-      <span><strong className="capitalize">{item.type} · {item.direction}</strong>
+      <span><strong className="capitalize">{item.status === 'rejected' ? 'Scheduled payment declined' : item.type + ' · ' + item.direction}</strong>
         <small>{item.read ? 'Read' : 'Unread'} · {date(item.createdAt)}</small></span>
       <strong>{money(item.amountCents)}</strong>
     </button>)}
