@@ -72,3 +72,11 @@ outgoing transfer without reading every history page. Compare six UTC months of 
 cash flow and closing balances across owned accounts. Explain corrections, self-transfers
 and timing. Make exact values keyboard accessible and link the largest payment to its journal.
 Test authorization, missing months, concurrent payment refresh, reversals, precision and mobile layout.
+
+## Sprint 10 · Recipients and requests
+
+Apply the shared engineering prompt. Let a customer resolve an exact username or account,
+review the destination, save it privately and send again. Let a second customer create a
+fixed USD request and share a link or QR. Require explicit confirmation and reuse existing
+posting, recovery and audit paths. Test two competing payers, replay after a lost response,
+unauthorized access, tampering, expiry, cancellation, suspended accounts and QR decoding.

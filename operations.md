@@ -96,3 +96,27 @@ closingCents. In every period openingCents + inCents − outCents must equal clo
 If unexpected, check reconciliation and UTC journal posting dates before changing anything.
 Review pending. Trace a reversal across two months using tests/database.test.ts and
 db/012_dashboard.sql. The dashboard has not been benchmarked under production load.
+
+## Payment requests
+
+Upgrade through 012 then apply 013_recipients.sql once as database owner. The Desktop
+demo:web command upgrades from 012. Install locked dependencies, rebuild and restart.
+To roll back, restore the previous API and UI together. Retain request rows, saved
+recipients, audits and journals. No posting function was replaced.
+
+Resolve an exact username with POST /recipients/resolve and {"username":"taylor"}.
+Create a request with POST /payment-requests and {"id":"<random UUID v4>","accountId":"<owned UUID>","amountCents":"1234"}.
+Retry creation using identical values after a timeout. The browser retains the creation
+key while the form remains mounted. After a reload check recent requests before creating another.
+A signed-in customer can read a shared request. Only the requester can cancel.
+POST /payment-requests/:id/pay accepts {"sourceAccountId":"<owned UUID>"} and an Idempotency-Key.
+The server selects the amount and destination. An unavailable request returns 409.
+Retry an uncertain payment with its exact key and source. Rejected payments keep their
+original outcome. A new attempt requires a fresh key. Reversing a paid transfer leaves the
+request closed. Inspect the request_paid audit detail to find the operation ID.
+
+Review pending. Inspect the competing payer test and confirm that the row lock, payment,
+receipt event and terminal request state share one database transaction. Username lookup
+is exact and throttled, but lets signed-in customers discover active accounts. Before a
+public rollout review discoverability preferences, proxy log redaction, shared limits and
+the public HTTPS origin. Local links cannot reach a different device.

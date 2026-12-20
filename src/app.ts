@@ -1,3 +1,4 @@
+import { installRecipients, type RequestPayment } from './recipients.js';
 import rateLimit from '@fastify/rate-limit';
 import { installIdentity } from './identity.js';
 import type { Enrollment } from './mail.js';
@@ -18,7 +19,9 @@ declare module 'fastify' {
 
 export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enrollment: Enrollment = {}) {
   const app = Fastify({
-    logger,
+    logger: logger && { serializers: { req: (req: FastifyRequest) => ({
+      method: req.method, path: req.url.split('?')[0].replace(/^(\/payment-requests\/)[^/]+/, '$1:id'),
+    }) } },
     bodyLimit: 10240,
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
   });
@@ -247,25 +250,28 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
 
   async function postPayment(
     request: FastifyRequest, reply: FastifyReply,
-    payment: (PaymentBody & { kind: 'deposit' | 'transfer' }) | { kind: 'reversal'; originalId: string; reason: string },
+    payment: RequestPayment | (PaymentBody & { kind: 'deposit' | 'transfer' }) | { kind: 'reversal'; originalId: string; reason: string },
   ) {
     const { kind } = payment;
     const key = request.headers['idempotency-key'];
     if (!validPaymentKey(key)) {
       return reply.code(400).send({ error: 'invalid_idempotency_key' });
     }
-    if (kind !== 'reversal' && BigInt(payment.amountCents) > 9223372036854775807n) {
+    if (kind !== 'reversal' && kind !== 'request' && BigInt(payment.amountCents) > 9223372036854775807n) {
       return reply.code(400).send({ error: 'invalid_amount' });
     }
     const started = performance.now();
     let retries = 0;
     const result = await executePayment(pool,
+      kind === 'request' ? [request.actorId, key, payment.requestId, payment.sourceAccountId] :
       kind === 'reversal'
         ? [request.actorId, key, kind, null, null, null, payment.originalId, payment.reason, 'USD']
         : [request.actorId, key, kind, payment.sourceAccountId ?? null, payment.destinationAccountId,
           payment.amountCents, null, null, payment.currency],
-      code => { retries++; request.log.warn({ kind, code, retries }, 'Retrying aborted payment'); });
+      code => { retries++; request.log.warn({ kind, code, retries }, 'Retrying aborted payment'); }, kind === 'request' ? 'pay_request' : 'post_operation');
 
+    if (result.error === 'request_unavailable') return reply.code(409).send({ error: result.error });
+    if (result.error === 'forbidden') return reply.code(403).send({ error: result.error });
     if (result.error === 'idempotency_conflict') return reply.code(409).send({ error: result.error });
     if (result.error === 'database_unavailable') return reply.code(503).send({ error: result.error });
     if (result.error === 'payment_result_unknown') {
@@ -280,6 +286,7 @@ export function buildApp(pool: Pool, users: DemoUser[] = [], logger = true, enro
   app.register(async scope => {
     await scope.register(rateLimit, { global: false });
     installLogin(scope, pool);
+    installRecipients(scope, pool, authenticate, postPayment);
     installIdentity(scope, pool, enrollment, authenticate);
   });
   return app;

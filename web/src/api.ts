@@ -16,6 +16,9 @@ export async function request<T>(token: string | null, path: string, options: Re
 export function message(error: unknown) {
   if (error instanceof ApiError) {
     const text: Record<string, string> = {
+      recipient_unavailable: 'No active account found. Check the username or account ID.',
+      cannot_save_recipient: 'Check the recipient and the limit of 100 saved accounts.',
+      request_unavailable: 'This request is unavailable. Check its status before trying again.',
       rate_limited: 'Too many attempts. Wait a minute and try again.',
       invalid_code: 'That code is invalid or expired. Request a new code.',
       username_taken: 'That username is taken. Try another with the same code.',

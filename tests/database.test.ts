@@ -82,7 +82,7 @@ beforeAll(async () => {
   await root.query(`CREATE DATABASE ${database}`);
   owner = new Client({ connectionString: databaseUrl.toString() });
   await owner.connect();
-  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard']) {
+  for (const name of ['001_schema', '002_integrity', '003_commands', '004_permissions', '005_account_reads', '006_sessions', '007_history', '008_operations', '009_receipts', '010_web', '011_identity', '012_dashboard', '013_recipients']) {
     await owner.query(await readFile(new URL(`../db/${name}.sql`, import.meta.url), 'utf8'));
   }
   runtime = new Client({ connectionString: databaseUrl.toString() });
@@ -1095,5 +1095,109 @@ describe('customer dashboard', () => {
       await runtime.query('RESET TIME ZONE');
       await owner.query('DROP TRIGGER test_time ON ledger.journals; DROP FUNCTION ledger.test_posting_time()');
     }
+  });
+});
+
+describe('recipients and payment requests', () => {
+  function fixture() {
+    const pool = new pg.Pool({ connectionString: databaseUrl.href, options: '-c role=ledger_runtime' });
+    const api = buildApp(pool, [{ token: 'alice', id: alice }, { token: 'bob', id: bob }, { token: 'admin', id: admin }], false);
+    const call = (token: string, url: string, method: 'GET'|'POST'|'DELETE' = 'GET', payload?: object, key?: string) =>
+      api.inject({ method, url, payload, headers: { authorization: 'Bearer ' + token, ...(key && { 'idempotency-key': key }) } });
+    const close = async () => { await api.close(); await pool.end(); };
+    return { call, close };
+  }
+
+  test('exact username pins the first wallet, keeps saved accounts private and never falls back on suspension', async () => {
+    const { call, close } = fixture();
+    try {
+      await owner.query('INSERT INTO ledger.credentials VALUES ($1,$2,$3,$4)', [bob,'bob_wallet',Buffer.alloc(16),Buffer.alloc(64)]);
+      const card = { accountId: b, username: 'bob_wallet' };
+      const resolve = () => call('alice','/recipients/resolve','POST',{ username: 'bob_wallet' });
+      expect((await resolve()).json()).toEqual(card);
+      expect((await call('admin','/recipients/resolve','POST',{ accountId: b })).statusCode).toBe(403);
+      expect((await call('alice','/recipients/resolve','POST',{ username: 'bob_w' })).statusCode).toBe(404);
+      for (let i=0; i<2; i++) expect((await call('alice','/recipients','POST',{ accountId: b })).statusCode).toBe(204);
+      expect((await call('bob','/recipients')).json()).toEqual([]);
+      await call('bob','/recipients/' + b,'DELETE');
+      expect((await call('alice','/recipients')).json()).toEqual([card]);
+      await runtime.query("SELECT ledger.set_account_status($1,$2,'suspended','test')",[admin,b]);
+      expect((await resolve()).statusCode).toBe(404);
+      await call('alice','/recipients/' + b,'DELETE');
+      expect((await call('alice','/recipients')).json()).toEqual([]);
+    } finally { await close(); }
+  });
+
+  test('request fixes payee and value, tolerates lost responses and rejects fresh or conflicting attempts', async () => {
+    const { call, close } = fixture();
+    try {
+      const id = randomUUID();
+      const body = { id, accountId: b, amountCents: '2500' };
+      const path = '/payment-requests/' + id;
+      expect((await call('alice','/payment-requests','POST',body)).statusCode).toBe(409);
+      const created = await call('bob','/payment-requests','POST',body);
+      expect(created.statusCode).toBe(201);
+      expect((await call('bob','/payment-requests','POST',body)).body).toBe(created.body);
+      expect((await call('bob','/payment-requests')).json()).toEqual([created.json()]);
+      expect((await call('alice','/payment-requests')).json()).toEqual([]);
+      expect((await call('alice',path)).json()).toMatchObject({ mine:false, status:'open', accountId:b, amountCents:'2500' });
+      expect((await call('alice',path,'DELETE')).statusCode).toBe(409);
+      const source = { sourceAccountId:a };
+      const pay = (key: string) => call('alice',path+'/pay','POST',source,key);
+      expect((await call('alice',path+'/pay','POST',{ ...source,amountCents:'1' },'alter')).statusCode).toBe(400);
+      expect((await call('bob',path+'/pay','POST',{sourceAccountId:c},'self')).statusCode).toBe(409);
+      expect((await call('alice',path+'/pay','POST',{sourceAccountId:c},'stolen')).statusCode).toBe(403);
+      await runtime.query("SELECT ledger.set_account_status($1,$2,'suspended','review')",[admin,b]);
+      expect((await pay('paused')).json().rejectionCode).toBe('account_suspended');
+      await runtime.query("SELECT ledger.set_account_status($1,$2,'active','clear')",[admin,b]);
+      const paid = await pay('first');
+      expect(paid.statusCode).toBe(201);
+      expect((await pay('first')).body).toBe(paid.body);
+      expect((await pay('again')).statusCode).toBe(409);
+      expect((await call('bob',path,'DELETE')).statusCode).toBe(409);
+      expect((await call('bob',path)).json().status).toBe('paid');
+      expect((await call('alice','/transfers','POST',{...source,destinationAccountId:b,amountCents:'2500',currency:'USD'},'first')).statusCode).toBe(409);
+      expect(await balances(a,b)).toEqual(['7500','2500']);
+    } finally { await close(); }
+  });
+
+  test('two payers race for one request and only one journal is posted', async () => {
+    const third = (await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ($1,'customer') RETURNING id",[randomUUID()])).rows[0].id;
+    const wallet = await open(third);
+    await command(runtime,{ actor:admin,type:'deposit',destination:wallet,amount:'10000' });
+    const id = randomUUID();
+    await runtime.query('SELECT ledger.create_request($1,$2,$3,500)',[bob,id,b]);
+    const payer1 = await client(true);
+    const payer2 = await client(true);
+    await payer1.query('BEGIN');
+    await payer1.query("SELECT ledger.pay_request($1,'one',$2,$3)",[alice,id,a]);
+    const competing = payer2.query("SELECT ledger.pay_request($1,'two',$2,$3)",[third,id,wallet]);
+    const lost = expect(competing).rejects.toMatchObject({code:'P1001'});
+    await waitUntilBlocked(payer2,payer1);
+    await payer1.query('COMMIT');
+    await lost;
+    expect(await balances(a,wallet,b)).toEqual(['9500','10000','500']);
+    expect((await owner.query('SELECT FROM ledger.journals j JOIN ledger.operations o ON o.id=j.operation_id WHERE reason=$1',['request:'+id])).rowCount).toBe(1);
+  });
+
+  test('declines leave requests open, cancellation and expiry prevent further attempts', async () => {
+    const { call, close } = fixture();
+    try {
+      for (const state of ['cancelled','expired']) {
+        const id = randomUUID();
+        const path = '/payment-requests/'+id;
+        await call('bob','/payment-requests','POST',{id,accountId:b,amountCents:'10001'});
+        const pay = (key:string) => call('alice',path+'/pay','POST',{sourceAccountId:a},key);
+        const rejected = await pay(id);
+        expect(rejected.statusCode).toBe(422);
+        expect((await call('bob',path)).json().status).toBe('open');
+        if (state==='cancelled') expect((await call('bob',path,'DELETE')).statusCode).toBe(204);
+        else await owner.query('UPDATE ledger.payment_requests SET expires_at=now() WHERE id=$1',[id]);
+        expect((await call('bob',path)).json().status).toBe(state);
+        expect((await pay(id)).body).toBe(rejected.body);
+        expect((await pay(randomUUID())).statusCode).toBe(409);
+      }
+      expect(await balances(a,b)).toEqual(['10000','0']);
+    } finally { await close(); }
   });
 });

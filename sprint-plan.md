@@ -125,3 +125,12 @@ months in ascending order, including the current partial month. Every amount is 
 of USD cents. For each month, opening + in − out = closing. Internal moves and rejected
 attempts must contribute zero. A $30 transfer followed by a reversal leaves $30 sent
 and $30 returned visible. Users can inspect a month and open its largest outgoing transfer.
+
+## Sprint 10 · Pay a person
+
+Customer-only POST /recipients/resolve accepts username or accountId. GET and POST
+/recipients list and save private destinations. DELETE /recipients/:id forgets one.
+POST /payment-requests creates a request using a client UUID, accountId and amountCents.
+GET /payment-requests lists recent requests. GET /payment-requests/:id previews a shared
+request. DELETE cancels it. POST /payment-requests/:id/pay requires a sourceAccountId
+and Idempotency-Key. One successful transfer closes a request permanently.

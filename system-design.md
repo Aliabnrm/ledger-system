@@ -153,3 +153,18 @@ Follow [PostgreSQL window semantics](https://www.postgresql.org/docs/17/function
 with an explicit frame excluding the current month to subtract later net changes from
 today's balance. This assumes reconciliation holds. The response is bounded but reads
 can still scale with a customer's historical entry count. Profile before adding rollups.
+
+## ADR-12 · Resolve once and serialize request payment
+
+Exact username lookup selects the first wallet by creation time and ID. Never redirect to
+another wallet on suspension. Account ID lookup supports legacy users. Show username and
+account ID without revealing email, balance or login metadata. Private saved recipients
+pin the account ID. A shared link uses a random UUID in a fragment and requires login.
+Any other customer with that link may pay the full amount within 24 hours.
+
+An unsigned amount in a QR could be edited and paid twice. Instead use a database row and
+[PostgreSQL row locking](https://www.postgresql.org/docs/17/explicit-locking.html#LOCKING-ROWS)
+to serialize payment and cancellation. Call the existing poster with a server-only request
+reference in the reason to distinguish retries from unrelated transfers. Replay the same
+intent before checking terminal status. A rejection leaves the request open. Reversals do
+not reopen it. This adds a database read to request payment and no extra financial writer.

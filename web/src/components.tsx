@@ -1,3 +1,4 @@
+import { Destination, resolveRecipient, recipientName } from './Recipients';
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { ApiError, message, request } from './api';
 import { cents, date, money, shortId } from './money';
@@ -46,13 +47,16 @@ export function AccountCards({ accounts, selected, choose, admin }: {
       <span className="sr-only" role="status">{copied === account.id ? 'Account ID copied' : ''}</span>
     </article>)}</div>;
 }
-export function PaymentForm({ accounts, kind, source, original, onReview }: {
-  accounts: Account[]; kind: 'transfer' | 'deposit' | 'reversal'; source: string; original?: Detail;
+export function PaymentForm({ token, accounts, kind, source, original, onReview }: {
+  token: string; accounts: Account[]; kind: 'transfer' | 'deposit' | 'reversal'; source: string; original?: Detail;
   onReview: (intent: Intent) => void;
 }) {
   const [error, setError] = useState('');
   const active = accounts.filter(account => account.status === 'active');
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const [resolving, setResolving] = useState(false);
+  const lookup = useRef<AbortController | null>(null);
+  useEffect(() => () => lookup.current?.abort(), []);
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError('');
     const form = new FormData(event.currentTarget);
     try {
@@ -64,28 +68,35 @@ export function PaymentForm({ accounts, kind, source, original, onReview }: {
         return;
       }
       const amountCents = cents(String(form.get('amount')));
-      const destinationAccountId = String(form.get('destination')).trim();
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(destinationAccountId)) {
-        throw new Error('Enter a valid destination account ID.');
+      const destination = String(form.get('destination')).trim();
+      if (kind === 'deposit') {
+        onReview({ key: crypto.randomUUID(), path: '/deposits', body: { destinationAccountId: destination, amountCents, currency: 'USD' },
+          description: 'Deposit ' + money(amountCents) + ' to ' + shortId(destination) });
+        return;
       }
-      const body: Record<string, string> = { destinationAccountId, amountCents, currency: 'USD' };
-      if (kind === 'transfer') {
-        body.sourceAccountId = String(form.get('source'));
-        if (body.sourceAccountId === destinationAccountId) throw new Error('Choose different source and destination accounts.');
-      }
-      onReview({ key: crypto.randomUUID(), path: '/' + kind + 's', body,
-        description: (kind === 'deposit' ? 'Deposit ' : 'Send ') + money(amountCents) + ' to ' + shortId(destinationAccountId) });
-    } catch (error) { setError(error instanceof Error ? error.message : 'Check the form.'); }
+      const sourceAccountId = String(form.get('source'));
+      setResolving(true);
+      const controller = new AbortController();
+      lookup.current = controller;
+      const recipient = await resolveRecipient(token, destination, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
+      if (controller.signal.aborted) return;
+      if (sourceAccountId === recipient.accountId) throw new Error('Choose different source and destination accounts.');
+      onReview({ key: crypto.randomUUID(), path: '/transfers', recipient,
+        body: { sourceAccountId, destinationAccountId: recipient.accountId, amountCents, currency: 'USD' },
+        description: 'Send ' + money(amountCents) + ' to ' + recipientName(recipient) });
+    } catch (error) {
+      setError(error instanceof ApiError ? message(error) : error instanceof Error ? error.message : 'Check the form.');
+    } finally { setResolving(false); }
   }
   return <form onSubmit={submit} className="stack">
     {kind === 'transfer' && <label>From account<select name="source" aria-label="From account" defaultValue={source} required>
       {active.map(account => <option key={account.id} value={account.id}>{shortId(account.id)} · {money(account.balanceCents)}</option>)}
     </select></label>}
     {kind !== 'reversal' && <>
-      <label>To account{kind === 'deposit'
-        ? <select name="destination" aria-label="To account" defaultValue={source} required>{active.map(account =>
+      {kind === 'deposit'
+        ? <label>To account<select name="destination" aria-label="To account" defaultValue={source} required>{active.map(account =>
           <option key={account.id} value={account.id}>{account.ownerName} · {shortId(account.id)}</option>)}</select>
-        : <input name="destination" placeholder="Recipient account ID" required spellCheck={false} />}</label>
+          </label> : <Destination token={token} />}
       <label>Amount in USD<div className="money-input"><span>$</span><input name="amount" aria-label="Amount in USD" inputMode="decimal" placeholder="0.00" required autoComplete="off" /></div></label>
     </>}
     {kind === 'reversal' && <>
@@ -93,7 +104,7 @@ export function PaymentForm({ accounts, kind, source, original, onReview }: {
       <label>Reason<textarea name="reason" required rows={3} /></label>
     </>}
     {error && <p className="alert error" role="alert">{error}</p>}
-    <button className="primary" disabled={kind !== 'reversal' && active.length === 0}>Review {kind}</button>
+    <button className="primary" disabled={resolving || (kind !== 'reversal' && active.length === 0)}>{resolving ? 'Checking recipient…' : 'Review ' + kind}</button>
   </form>;
 }
 export function History({ token, accounts, selected, select, version, open, compact = false }: {

@@ -48,3 +48,12 @@ incoming (green, left) and outgoing (copper, right) amounts. The line view shows
 balances. Each button exposes the exact figures to assistive technology. The selected
 month controls the breakdown and transfer insight. The current balance stays anchored.
 At phone widths activity rows stack to keep amounts, statuses and detail actions visible.
+
+## Recipients and payment requests
+
+Recipients.tsx resolves one exact account before review. Requests.tsx handles fixed-value
+links, on-device QR generation and status. qr.ts accepts only same-origin Ledger links,
+decoding images locally with a lazy-loaded reader. qrcode.react renders a downloadable
+canvas. See public/qr-licenses.txt for dependency licenses. A shared link selects a
+request, never a source wallet or confirmation action. The existing intent recovery
+component handles both direct and requested transfers.

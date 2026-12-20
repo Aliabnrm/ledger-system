@@ -1,3 +1,6 @@
+import { Requests } from './Requests';
+import { SaveRecipient } from './Recipients';
+import { readLink } from './qr';
 import { Dashboard, type DashboardData } from './Dashboard';
 import { Login, Profile } from './Identity';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -7,7 +10,7 @@ import { Admin } from './Admin';
 import { money, shortId } from './money';
 import type { Account, Detail, Intent, User } from './types';
 
-type Page = 'overview' | 'activity' | 'transfer' | 'operations';
+type Page = 'overview' | 'activity' | 'transfer' | 'operations' | 'requests';
 type Action = 'transfer' | 'deposit' | 'reversal' | 'status' | null;
 type PaymentReply = { id: string; outcome: string; rejectionCode: string | null };
 const pendingKey = (user: User) => 'ledger.intent.' + user.id;
@@ -35,6 +38,21 @@ export default function App() {
   const [loading, setLoading] = useState(Boolean(token));
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [linkedRequest, setLinkedRequest] = useState('');
+  useEffect(() => {
+    if (user?.role !== 'customer') return;
+    function openLink() {
+      if (!location.hash.startsWith('#pay=')) return;
+      try {
+        setLinkedRequest(readLink(location.href));
+        setPage('requests');
+      } catch { setError('Invalid payment request link.'); }
+      history.replaceState(null, '', location.pathname);
+    }
+    openLink();
+    window.addEventListener('hashchange', openLink);
+    return () => window.removeEventListener('hashchange', openLink);
+  }, [user?.id]);
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
@@ -83,7 +101,7 @@ export default function App() {
       if (!(error instanceof ApiError && error.status === 401)) { setError(message(error)); setBusy(false); return; }
     }
     sessionStorage.removeItem('ledger.token');
-    setShowProfile(false); setToken(null); setUser(null); setAccounts([]); setMonths([]); setPending(null); setPage('overview');
+    setLinkedRequest(''); setShowProfile(false); setToken(null); setUser(null); setAccounts([]); setMonths([]); setPending(null); setPage('overview');
     setDetailId(null); setReview(null); setAction(null); setBusy(false); setError(''); setNotice('');
   }
   async function execute(intent: Intent) {
@@ -138,16 +156,16 @@ export default function App() {
   const active = accounts.filter(account => account.status === 'active').length;
   const total = accounts.reduce((amount, account) => amount + BigInt(account.balanceCents), 0n);
   const current = accounts.find(account => account.id === selected);
-  const title = { overview: admin ? 'Account overview' : 'Overview', activity: 'Activity', transfer: 'Send money', operations: 'Operations' }[page];
+  const title = { overview: admin ? 'Account overview' : 'Overview', activity: 'Activity', transfer: 'Send money', operations: 'Operations', requests: 'Requests' }[page];
   return <div className="workspace">
     <a className="skip-link" href="#main">Skip to content</a>
     <aside className="sidebar">
       <a href="/ui/" className="brand"><span className="brand-mark">L</span>Ledger</a>
       <p className="nav-label">WORKSPACE</p>
       <nav aria-label="Main navigation">
-        {([['overview', 'Overview', '◫'], ['activity', 'Activity', '≡'], [admin ? 'operations' : 'transfer', admin ? 'Operations' : 'Send money', admin ? '◎' : '↗']] as const).map(([id, label, icon]) =>
+        {([['overview', 'Overview', '◫'], ['activity', 'Activity', '≡'], [admin ? 'operations' : 'transfer', admin ? 'Operations' : 'Send money', admin ? '◎' : '↗'], ['requests','Requests','▦']] as const).filter(([id]) => !admin || id !== 'requests').map(([id, label, icon]) =>
           <button key={id} aria-current={page === id ? 'page' : undefined} className={page === id ? 'active' : ''}
-            onClick={() => { setPage(id); setError(''); }}><span aria-hidden="true">{icon}</span>{label}</button>)}
+            onClick={() => { setLinkedRequest(''); setPage(id); setError(''); }}><span aria-hidden="true">{icon}</span>{label}</button>)}
       </nav>
       <div className="sidebar-bottom"><div className="simulation"><span className="dot" />Simulation workspace<p>USD · Local environment</p></div>
         <div className="profile"><span className="avatar">{user.username[0].toUpperCase()}</span><div><strong>{user.displayName ?? user.username}</strong><span>{admin ? 'Administrator' : 'Customer'}</span></div></div>
@@ -159,7 +177,9 @@ export default function App() {
         {user.email ? <button className="text-button" onClick={() => setShowProfile(true)}>My profile</button> : user.username}<span className="avatar small-avatar">{user.username[0].toUpperCase()}</span><button className="text-button mobile-signout" disabled={busy} onClick={() => void logout()}>Sign out</button></span></header>
       <main id="main" className="main-content" tabIndex={-1}>
         <div className="page-heading"><div><p className="eyebrow">{admin ? 'FINANCIAL OPERATIONS' : 'YOUR ACCOUNTS'}</p><h1>{title}</h1>
-          <p className="muted">{admin ? 'Manage access and follow each financial record.' : 'Your balances and payment activity, in one place.'}</p></div>
+          <p className="muted">{admin ? 'Manage access and follow each financial record.'
+            : page === 'requests' ? 'Share a payment link or open one to review it.'
+            : 'Your balances and payment activity, in one place.'}</p></div>
           <div className="actions"><button className="secondary" onClick={() => { setError(''); setVersion(value => value + 1); }}>Refresh</button>
             {admin ? <button className="primary" disabled={!!pending || !active || busy} onClick={() => begin('deposit')}>+ Add funds</button>
               : <button className="primary" disabled={!!pending || !active || busy} onClick={() => begin('transfer')}>Send money ↗</button>}</div></div>
@@ -188,7 +208,9 @@ export default function App() {
         </>}
         {page === 'activity' && <History token={token} accounts={accounts} selected={selected} select={setSelected} version={version} open={setDetailId} />}
         {page === 'transfer' && <section className="panel payment-page"><div className="panel-heading"><h2>New transfer</h2><span className="muted small">USD</span></div>
-          <div className="form-padding">{pending ? <p>Resolve the pending request above to continue.</p> : <PaymentForm key={selected} accounts={accounts} kind="transfer" source={selected} onReview={setReview} />}</div></section>}
+          <div className="form-padding">{pending ? <p>Resolve the pending request above to continue.</p> : <PaymentForm token={token} key={selected} accounts={accounts} kind="transfer" source={selected} onReview={setReview} />}</div></section>}
+        {page === 'requests' && !admin && <Requests key={linkedRequest} initial={linkedRequest} token={token} accounts={accounts}
+          selected={selected} version={version} blocked={!!pending || busy} onReview={setReview} />}
         {page === 'operations' && admin && <Admin token={token} accounts={accounts} version={version} open={setDetailId} />}
         <footer className="page-footer"><span>Ledger financial simulation</span><span>Amounts shown in USD</span></footer>
       </main>
@@ -205,14 +227,18 @@ export default function App() {
         <label>New status<select name="status" aria-label="New status" defaultValue={current?.status === 'active' ? 'suspended' : 'active'}><option value="active">Active</option><option value="suspended">Suspended</option></select></label>
         <label>Reason<textarea name="reason" required rows={3} /></label>
         <button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save status'}</button>
-      </form> : <PaymentForm accounts={accounts} kind={action} source={selected} original={original} onReview={setReview} />}
+      </form> : <PaymentForm token={token} accounts={accounts} kind={action} source={selected} original={original} onReview={setReview} />}
     </Modal>}
     {showProfile && <Profile token={token} user={user} close={() => setShowProfile(false)}
       saved={updated => { setUser(updated); setShowProfile(false); setNotice('Profile saved.'); }} />}
     {review && <Modal title="Review payment" close={() => setReview(null)}>
       <div className="stack"><p className="review-amount">{review.description}</p>
         {review.body.sourceAccountId && <><span className="muted small">From</span><code className="break">{review.body.sourceAccountId}</code></>}
-        {review.body.destinationAccountId && <><span className="muted small">To</span><code className="break">{review.body.destinationAccountId}</code></>}
+        {review.recipient && <>
+          <span className="muted small">Recipient account</span><code className="break">{review.recipient.accountId}</code>
+          <SaveRecipient token={token} card={review.recipient} />
+        </>}
+        {!review.recipient && review.body.destinationAccountId && <><span className="muted small">To</span><code className="break">{review.body.destinationAccountId}</code></>}
         {review.body.reason && <p>Reason · {review.body.reason}</p>}
         <p className="small muted">Confirm the details before posting. A retry of this request will reuse its original payment key.</p>
         <button className="primary" disabled={busy} onClick={() => void execute(review)}>Confirm payment</button>

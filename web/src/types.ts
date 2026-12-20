@@ -10,4 +10,5 @@ export type Detail = Operation & {
   journalId: string | null; reason?: string; actorId?: string;
   entries: { side: string; amountCents: string; accountId: string | null; kind: string }[];
 };
-export type Intent = { key: string; path: string; body: Record<string, string>; description: string };
+export type Recipient = { username: string | null; accountId: string };
+export type Intent = { recipient?: Recipient; key: string; path: string; body: Record<string, string>; description: string };
