@@ -44,7 +44,6 @@ try {
   await owner.query("INSERT INTO ledger.users(identity_subject,role) VALUES ('system:sandbox-funding','admin') ON CONFLICT DO NOTHING");
   if (existing) {
     console.log('Existing web demo credentials are in .demo-web.json. Account balances retain your earlier activity.');
-    for (const [role, account] of Object.entries(existing)) console.log(role, account);
   } else {
     await owner.query('BEGIN');
     const suffix = randomBytes(3).toString('hex');
@@ -67,7 +66,6 @@ try {
     await owner.query('COMMIT');
     console.log('Web demo ready. Open http://127.0.0.1:3000/ui/ after starting the server.');
     console.log('Alice starts with $100. Bob starts with $0. Local credentials are saved in .demo-web.json.');
-    for (const [name, account] of Object.entries(credentials)) console.log(name, account);
   }
 } catch (error) {
   await owner.query('ROLLBACK');

@@ -9,3 +9,9 @@ test-results/
 work/
 .local-mail.txt
 .venv/
+.env.*
+!.env.example
+*.dump
+*.pem
+*.key
+.DS_Store
