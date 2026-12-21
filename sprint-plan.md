@@ -197,3 +197,11 @@ POST /transfers/:id/report accepts reason, a nonblank string up to 500 character
 GET /admin/risk?state=open lists the oldest 50 unresolved cases. Use state=reviewed
 for the last 50 decisions. POST /admin/risk/:id/review requires decision (close or
 suspend) and reason. An identical retry is safe. A conflicting decision returns 409.
+
+## Sprint 16 · Portfolio release
+
+The v1 simulator includes a Compose stack, a Linux CI workflow, an architecture
+diagram, a separate browser-only demo and a one-minute video. Acceptance covers
+a fresh database, migration checksums, same-key replay after restart, worker PDF
+generation, desktop and mobile navigation, and publication without shared credentials.
+Production deployment and real funds remain outside this release.

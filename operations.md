@@ -260,3 +260,35 @@ suspension. Use account status controls with a reason for reinstatement. Monitor
 queue age and storage growth of the large transfer index and security audit events.
 Before any real customer deployment, review retention, authentication, fraud thresholds
 and incident handling with qualified reviewers. Independent review is pending.
+
+## Docker Compose
+
+Use `sh scripts/compose.sh` for every Compose command from the project root.
+It creates .env.compose once with independent random database passwords. Standard
+Compose interpolation still gives exported shell variables precedence. Keep the
+file private and paired with the volumes. A missing file will generate different
+passwords, so restore the original before reconnecting to an existing volume.
+Do not share service logs without reviewing them for identifying details.
+
+- Use `LEDGER_PORT=3100 sh scripts/compose.sh up --build --wait` if port 3001 is busy.
+  Only the HTTP port is published, on loopback. PostgreSQL stays on the Compose network.
+- Inspect `sh scripts/compose.sh ps -a`. A successful init container exits with code 0.
+  The API readiness endpoint at /health/ready checks database connectivity and function
+  access. It does not guarantee worker health. Request a statement to verify the worker.
+- The initialization job takes an advisory lock, applies numbered migrations and records
+  checksums in public.schema_versions. Append a migration instead of editing applied SQL.
+  Only the database and init job receive database owner credentials. The API and worker
+  use ledger_app with ledger_runtime privileges. No static CLI token is provisioned.
+- `sh scripts/compose.sh down` retains both volumes. Adding -v permanently deletes the
+  database and demo credentials. Back up both before any destructive operation.
+- The check-container script posts a test payment. Use it only in a disposable project
+  with the initial balances. CI runs it twice across a shutdown to verify replay and storage.
+
+## Public portfolio
+
+The static site lives in site/. It has no API endpoint or connection to the local
+database. Verify it with `node scripts/verify-site.mjs` after npm ci with Chrome installed.
+To check the deployed site set PREVIEW_URL to its HTTPS URL. After review, publish
+only the site directory using `git subtree push --prefix=site origin gh-pages`.
+Keep GitHub Pages configured for the root of that branch. Never upload .env files,
+local mail, credentials, PostgreSQL data or backups.
