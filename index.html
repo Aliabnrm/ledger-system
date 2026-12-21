@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Simulate a dropped payment confirmation. Retry the transfer and inspect a balanced double-entry journal.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Ledger · One payment, two attempts</title>
+<link rel="stylesheet" href="style.css">
+<script src="demo.js" defer></script>
+</head>
+<body>
+<header><strong><span>L</span> Ledger</strong><a href="https://github.com/Aliabnrm/ledger-system">View source ↗</a></header>
+<main>
+<p class="tag">INTERACTIVE DEMO &nbsp; / &nbsp; SIMULATED USD</p>
+<h1>One payment. Two attempts.</h1>
+<p class="intro">What happens when a transfer succeeds but the confirmation never arrives?</p>
+<div class="grid">
+<section class="wallet">
+<div class="row"><h2>Send money</h2><button id="reset">Reset ↻</button></div>
+<div class="accounts"><div>Alice <small>Sender</small><b id="alice">$100.00</b></div><span aria-hidden="true">→</span><div>Bob <small>Recipient</small><b id="bob">$0.00</b></div></div>
+<p class="tag" id="step"></p>
+<p id="hint" role="status"></p>
+<button id="action"></button>
+</section>
+<section class="journal">
+<div class="row"><h2>Ledger inspector</h2><span id="badge">Ready</span></div>
+<dl><dt>Request key</dt><dd id="key"></dd><dt>Attempts</dt><dd id="attempts"></dd><dt>Posted transfers</dt><dd id="posted"></dd></dl>
+<div id="entries" hidden><div class="line">Debit · Alice <b>$30.00</b></div><div class="line">Credit · Bob <b>$30.00</b></div><div class="line total">Difference <b>$0.00</b></div></div>
+<p id="empty">The journal will appear here after the first attempt.</p>
+</section>
+</div>
+<p class="note">This browser-only illustration uses fictional balances in this tab. The <a href="https://github.com/Aliabnrm/ledger-system/blob/main/scripts/verify-ui.ts">full application test</a> drops a real HTTP response after PostgreSQL commits.</p>
+<section class="film">
+<h2>Watch the full application</h2>
+<p>Follow the same retry in the Docker app, from Alice’s dashboard to the final transaction history.</p>
+<video controls playsinline preload="none" poster="poster.jpg" src="ledger.mp4" aria-label="One-minute Ledger walkthrough with on-screen explanations"></video>
+<details><summary>Read the walkthrough</summary><p>Alice starts with $100 and sends Bob $30. The server commits the transfer. The browser loses the response and asks for confirmation. Alice reloads and retries the original request. The server recognizes the same key and returns the original result. Alice has $70 left. The filtered activity list shows one transfer.</p></details>
+</section>
+</main>
+</body></html>
