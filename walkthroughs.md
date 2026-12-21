@@ -23,8 +23,7 @@ Use the [upgrade guide](operations.md#phase-3-upgrade) for an existing demo.
    payments cost $603 in total. The fourth is rejected with no additional debit.
    A single posted payment of $1,000 or more creates a review case automatically.
 
-These are simulation defaults. See [the sprint contract](sprint-plan.md) and
-[design decisions](system-design.md) for the exact boundaries.
+These are simulation defaults. See the [design decisions](system-design.md) for the exact boundaries.
 
 ## Sprint 14 · Phase 2 financial features
 
@@ -58,8 +57,7 @@ restart the API and worker. See [hold operations](operations.md#payment-holds).
    without creating a posted transfer. Refresh Overview after the other customer acts.
 
 The receiving customer plays the merchant in this simulation. The posted ledger, cash
-flow chart and monthly statements change only on capture. The full [API contract](sprint-plan.md#sprint-13--holds)
-and [architecture decision](system-design.md#adr-15--reserve-funds-before-capture) cover the rules.
+flow chart and monthly statements change only on capture. The [architecture decision](system-design.md#adr-15--reserve-funds-before-capture) covers the rules.
 
 ## Sprint 12 · Schedule a payment
 
@@ -75,8 +73,7 @@ For a Sprint 11 local upgrade run `npm run demo:web`, `npm run build`, then rest
 5. To try a recurring plan without another charge, schedule it for tomorrow and cancel it.
 
 The worker uses UTC for repeat dates. No funds are held. A decline ends that occurrence.
-A recurring schedule continues until cancelled. See [the schedule contract](sprint-plan.md#sprint-12--customer-payment-schedules)
-and [timing and recovery rules](operations.md#scheduled-payments).
+A recurring schedule continues until cancelled. See the [timing and recovery rules](operations.md#scheduled-payments).
 
 ## Sprint 11 · Notifications and documents
 
@@ -94,7 +91,7 @@ Use the [operations guide](operations.md#notification-and-document-worker) for o
    Current-month reports are snapshots. Prepare a new statement to include later payments.
 
 Files are private for 24 hours. Monthly statements include posted entries only, up to
-5,000 per wallet per month. See [the API contract](sprint-plan.md#sprint-11--notifications-receipts-and-monthly-reports).
+5,000 per wallet per month.
 
 ## Sprint 10 · Send and request money
 
@@ -111,7 +108,7 @@ and restart the API and worker. The existing local copy keeps its accounts.
 
 The QR contains a link to this server. A loopback URL works on the same computer.
 Use a test account and share links privately. The latest 50 requests appear in the UI.
-See the [API contract](sprint-plan.md#sprint-10--pay-a-person) and [recovery notes](operations.md#payment-requests).
+See the [recovery notes](operations.md#payment-requests).
 
 ## Sprint 9 · Explore the dashboard
 
@@ -148,8 +145,7 @@ email. Copy the new code and change the password. The old password should fail a
 new password should show the same wallet. Legacy demo users have no linked email.
 
 For a first payment, send $30 to the account ID saved for Bob in `.demo-web.json`. Your
-balance should fall to $70. The [identity contract](sprint-plan.md#sprint-8--self-service-customers)
-and [mail setup](operations.md#identity-and-mail) describe configuration and recovery.
+balance should fall to $70. See [mail setup](operations.md#identity-and-mail) for configuration and recovery.
 
 ## Sprint 7 · Customer and administrator workspace
 

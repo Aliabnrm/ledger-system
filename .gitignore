@@ -15,3 +15,6 @@ work/
 *.pem
 *.key
 .DS_Store
+
+/sprint-plan.md
+/sprint-prompts.md

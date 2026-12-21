@@ -106,4 +106,3 @@ The [database tests](tests/database.test.ts) exercise concurrent spending, rollb
 
 - [Walkthroughs](walkthroughs.md) and [UI design](web/DESIGN.md)
 - [Architecture and trade-offs](system-design.md) and [operations guide](operations.md)
-- [Sprint plan and API contracts](sprint-plan.md) and [engineering prompts](sprint-prompts.md)
