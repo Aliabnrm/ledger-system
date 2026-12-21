@@ -124,3 +124,10 @@ under concurrent load, and let senders report a payment. Give admins a private
 review queue with evidence, auditable decisions and atomic suspension. Preserve
 replay, refunds, journal integrity and historical balances. Verify using temporary
 databases, mobile and desktop browser checks and a reversible local upgrade.
+
+## Sprint 16 · Portfolio release
+
+Make the real simulator reproducible with Docker Compose, isolate database bootstrap
+credentials, run CI on Linux and publish an interactive, browser-only demonstration
+of a lost response. Verify retries, clean setup, restart, documentation, video and
+release links. Keep public visitors away from database, mailbox and administrator access.

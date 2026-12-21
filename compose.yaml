@@ -1,0 +1,60 @@
+name: ledger-demo
+x-runtime: &runtime
+  DATABASE_URL: postgresql://ledger_app:${LEDGER_PASSWORD:?Run scripts/compose.sh}@db:5432/ledger
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ledger
+      POSTGRES_PASSWORD: ${OWNER_PASSWORD:?Run scripts/compose.sh}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "ledger", "-h", "127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  init:
+    build: {context: ., target: api}
+    depends_on:
+      db: {condition: service_healthy}
+    working_dir: /state
+    volumes:
+      - demo:/state
+    environment:
+      DEMO_MODE: "true"
+      DEMO_ADMIN_DATABASE_URL: postgresql://postgres:${OWNER_PASSWORD}@db:5432/ledger
+      LEDGER_PASSWORD: ${LEDGER_PASSWORD}
+    command: ["node", "/app/scripts/container-init.js"]
+
+  api:
+    build: {context: ., target: api}
+    depends_on:
+      init: {condition: service_completed_successfully}
+    working_dir: /state
+    command: ["node", "/app/src/server.js"]
+    environment:
+      <<: *runtime
+      HOST: 0.0.0.0
+      DEMO_MODE: "true"
+    volumes:
+      - demo:/state
+    ports:
+      - "127.0.0.1:${LEDGER_PORT:-3001}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  worker:
+    build: {context: ., target: worker}
+    depends_on:
+      init: {condition: service_completed_successfully}
+    environment: *runtime
+
+volumes:
+  postgres:
+  demo:

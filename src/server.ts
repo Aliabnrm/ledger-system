@@ -36,6 +36,13 @@ async function reconcile() {
 }
 const timer = setInterval(() => { void reconcile(); }, 60 * 60 * 1000).unref();
 app.addHook('onClose', async () => { clearInterval(timer); await pool.end(); });
-await app.listen({ host: '127.0.0.1', port: Number(process.env.PORT ?? 3000) });
+app.get('/health/ready', async (_, reply) => {
+  try {
+    await pool.query('SELECT 1 FROM ledger.account_funds(NULL,NULL) LIMIT 0');
+    return { ready: true };
+  } catch { return reply.code(503).send({ ready: false }); }
+});
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void app.close(); });
+await app.listen({ host: process.env.HOST ?? '127.0.0.1', port: Number(process.env.PORT ?? 3000) });
 
 void reconcile();

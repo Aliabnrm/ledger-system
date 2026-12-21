@@ -1,0 +1,41 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f5f8f6;color:#143931;font:16px/1.55 system-ui,sans-serif}
+header,main{width:min(1030px,92%);margin:auto}
+header,.row,.line,.accounts{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding:24px 0;border-bottom:1px solid #d6e1dd}
+header strong{font-size:22px;letter-spacing:-1px}
+header strong span{display:inline-grid;place-items:center;background:#125446;color:white;width:36px;height:36px;border-radius:10px;margin-right:6px}
+a,summary{color:#165d50;font-weight:600;text-underline-offset:4px}
+header a{text-decoration:none;font-size:14px}
+main{padding:48px 0}
+h1,h2,p,dl,dd{margin:0}
+h1{font-size:clamp(35px,5.6vw,64px);line-height:1.07;letter-spacing:-.055em;margin:14px 0}
+h2{font-size:22px;letter-spacing:-.7px}
+.tag{font-size:12px;font-weight:700;letter-spacing:1.5px;color:#18614c}
+.intro{font-size:clamp(17px,2vw,21px);color:#4b655e}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:20px;margin:32px 0 17px}
+.grid section{border-radius:21px;padding:clamp(21px,3vw,35px)}
+.wallet{background:#123d35;color:white;display:flex;flex-direction:column}
+.wallet .tag,#reset{color:#a7eed0}
+.accounts{margin:28px 0;padding:22px 0;border-block:1px solid #41655f}
+.accounts span{color:#9ce3c7;font-size:25px}
+.accounts small{color:#bed6ce;display:block}
+.accounts b{font-size:clamp(23px,3vw,36px);letter-spacing:-1px}
+button,summary{cursor:pointer}
+button{border:0;background:none;font:inherit;font-weight:600;padding:6px}
+#hint{margin:10px 0 24px;min-height:4.65em}
+#action{background:#adf0cd;color:#123d35;width:100%;border-radius:12px;min-height:52px;margin-top:auto}
+#action:hover{background:#cdffe4}
+.journal{background:white;border:1px solid #d6e1dd}
+#badge{color:#125446;background:#ddf6e9;padding:5px 11px;font-weight:600;border-radius:20px;font-size:13px}
+dl{display:grid;grid-template-columns:1fr auto;gap:14px;margin:28px 0 18px;padding-bottom:22px;border-bottom:1px solid #d6e1dd}
+dd,.line b{font:600 16px/1.6 ui-monospace,monospace;text-align:right}
+.line{padding:6px 0}
+.total{color:#146b51;font-weight:700}
+.note,#empty,.film p{color:#526962}
+.note{font-size:14px}
+.film{margin-top:46px}
+.film p{margin:7px 0 20px}
+video{width:100%;border-radius:15px;background:#123d35;aspect-ratio:16/10}
+summary{margin-top:12px}
+@media(max-width:740px){.grid{grid-template-columns:1fr;gap:12px;margin-top:20px}main{padding:25px 0}header{padding:14px 0}.accounts{margin:16px 0;padding:12px 0}#hint{min-height:0;margin-bottom:15px}h2{font-size:19px}}

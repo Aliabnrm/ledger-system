@@ -64,7 +64,7 @@ try {
       [ids.admin, 'web-seed-' + suffix, credentials.alice.accountId]);
     await writeFile(file, JSON.stringify(credentials, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
     await owner.query('COMMIT');
-    console.log('Web demo ready. Open http://127.0.0.1:3000/ui/ after starting the server.');
+    console.log('Web demo ready. Open /ui/ on the configured API port.');
     console.log('Alice starts with $100. Bob starts with $0. Local credentials are saved in .demo-web.json.');
   }
 } catch (error) {
